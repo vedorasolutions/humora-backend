@@ -1,0 +1,44 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { LoggerModule } from 'nestjs-pino';
+import { DatabaseModule } from './database/database.module.js';
+import { validateEnvironment } from './config/environment.validation.js';
+import { HealthModule } from './modules/health/health.module.js';
+import { RedisModule } from './redis/redis.module.js';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validate: validateEnvironment,
+    }),
+    LoggerModule.forRoot({
+      pinoHttp: {
+        level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+        serializers: {
+          req: (request) => ({
+            method: request.method,
+            url: request.url?.split('?')[0],
+          }),
+        },
+        redact: {
+          paths: [
+            'req.headers.authorization',
+            'req.headers.cookie',
+            'req.headers["x-api-key"]',
+            'res.headers["set-cookie"]',
+            'password',
+            '*.password',
+            'token',
+            '*.token',
+          ],
+          censor: '[REDACTED]',
+        },
+      },
+    }),
+    DatabaseModule,
+    RedisModule,
+    HealthModule,
+  ],
+})
+export class AppModule {}

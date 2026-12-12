@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+prisma/*.db
+prisma/*.db-journal
+*.log
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json

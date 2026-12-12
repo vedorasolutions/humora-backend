@@ -21,6 +21,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
+    "db:bootstrap": "node scripts/bootstrap-database.mjs",
+    "db:migrate:test": "node scripts/migrate-test-database.mjs",
     "db:generate": "prisma generate",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",

@@ -10,6 +10,7 @@ import { RedisModule } from './redis/redis.module.js';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      envFilePath: '.env.runtime',
       validate: validateEnvironment,
     }),
     LoggerModule.forRoot({

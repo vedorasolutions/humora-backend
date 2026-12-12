@@ -7,3 +7,357 @@ datasource db {
   provider   = "postgresql"
   extensions = [citext]
 }
+
+enum TenantStatus {
+  PROVISIONING
+  ACTIVE
+  SUSPENDED
+  CLOSED
+
+  @@map("tenant_status")
+}
+
+enum TenantMembershipStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  REVOKED
+
+  @@map("tenant_membership_status")
+}
+
+enum TenantInvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+
+  @@map("tenant_invitation_status")
+}
+
+enum PermissionScope {
+  SYSTEM
+  TENANT
+
+  @@map("permission_scope")
+}
+
+enum SystemAdministratorStatus {
+  ACTIVE
+  SUSPENDED
+
+  @@map("system_administrator_status")
+}
+
+model User {
+  id                   String                 @id @default(cuid()) @db.Text
+  name                 String                 @db.Text
+  email                String                 @unique @db.Citext
+  emailVerified        Boolean                @default(false) @map("email_verified")
+  image                String?                @db.Text
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  accounts             Account[]
+  sessions             Session[]
+  memberships          TenantMembership[]
+  invitations          TenantInvitation[]     @relation("InvitationInviter")
+  membershipRoleGrants TenantMembershipRole[] @relation("MembershipRoleAssigner")
+  systemAdministrator  SystemAdministrator?
+  systemRoleGrants     SystemRoleAssignment[] @relation("SystemRoleAssigner")
+  systemAuditEvents    SystemAuditEvent[]
+
+  @@map("users")
+}
+
+model Account {
+  id                    String    @id @default(cuid()) @db.Text
+  accountId             String    @map("account_id") @db.Text
+  providerId            String    @map("provider_id") @db.Text
+  userId                String    @map("user_id") @db.Text
+  accessToken           String?   @map("access_token") @db.Text
+  refreshToken          String?   @map("refresh_token") @db.Text
+  idToken               String?   @map("id_token") @db.Text
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at") @db.Timestamptz(6)
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at") @db.Timestamptz(6)
+  scope                 String?   @db.Text
+  password              String?   @db.Text
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id                String           @id @default(cuid()) @db.Text
+  token             String           @unique @db.Text
+  expiresAt         DateTime         @map("expires_at") @db.Timestamptz(6)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  ipAddress         String?          @map("ip_address") @db.VarChar(45)
+  userAgent         String?          @map("user_agent") @db.Text
+  userId            String           @map("user_id") @db.Text
+  tenantId          String           @map("tenant_id") @db.Uuid
+  membershipId      String           @map("membership_id") @db.Text
+  authVersion       Int              @default(1) @map("auth_version")
+  absoluteExpiresAt DateTime         @map("absolute_expires_at") @db.Timestamptz(6)
+  user              User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  membership        TenantMembership @relation("SessionMembership", fields: [tenantId, membershipId, userId], references: [tenantId, id, userId], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([tenantId, membershipId])
+  @@index([tenantId, expiresAt])
+  @@map("sessions")
+}
+
+model Verification {
+  id         String   @id @default(cuid()) @db.Text
+  identifier String   @db.Text
+  value      String   @db.Text
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+model Tenant {
+  id                String             @id @default(uuid()) @db.Uuid
+  slug              String             @unique @db.Citext
+  name              String             @db.VarChar(160)
+  status            TenantStatus       @default(PROVISIONING)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  profile           TenantProfile?
+  settings          TenantSetting[]
+  memberships       TenantMembership[]
+  invitations       TenantInvitation[]
+  roles             TenantRole[]
+  auditEvents       TenantAuditEvent[]
+  systemAuditEvents SystemAuditEvent[] @relation("SystemAuditTargetTenant")
+
+  @@map("tenants")
+}
+
+model TenantProfile {
+  tenantId    String   @id @map("tenant_id") @db.Uuid
+  displayName String   @map("display_name") @db.VarChar(160)
+  legalName   String?  @map("legal_name") @db.VarChar(200)
+  locale      String   @default("en") @db.VarChar(16)
+  timeZone    String   @default("UTC") @map("time_zone") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("tenant_profiles")
+}
+
+model TenantSetting {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  key       String   @db.VarChar(64)
+  value     Json     @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@id([tenantId, key])
+  @@map("tenant_settings")
+}
+
+model TenantMembership {
+  id              String                 @id @default(cuid()) @db.Text
+  tenantId        String                 @map("tenant_id") @db.Uuid
+  userId          String                 @map("user_id") @db.Text
+  status          TenantMembershipStatus @default(INVITED)
+  authVersion     Int                    @default(1) @map("auth_version")
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant          Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sessions        Session[]              @relation("SessionMembership")
+  invitation      TenantInvitation?
+  roleAssignments TenantMembershipRole[]
+  auditEvents     TenantAuditEvent[]     @relation("TenantAuditActor")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, id, userId])
+  @@unique([tenantId, userId])
+  @@index([userId, status])
+  @@map("tenant_memberships")
+}
+
+model TenantInvitation {
+  id              String                 @id @default(cuid()) @db.Text
+  tenantId        String                 @map("tenant_id") @db.Uuid
+  membershipId    String                 @map("membership_id") @db.Text
+  email           String                 @db.Citext
+  tokenHash       String                 @unique @map("token_hash") @db.Char(64)
+  status          TenantInvitationStatus @default(PENDING)
+  invitedByUserId String                 @map("invited_by_user_id") @db.Text
+  expiresAt       DateTime               @map("expires_at") @db.Timestamptz(6)
+  acceptedAt      DateTime?              @map("accepted_at") @db.Timestamptz(6)
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant          Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  membership      TenantMembership       @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  invitedBy       User                   @relation("InvitationInviter", fields: [invitedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, membershipId])
+  @@index([tenantId, status, expiresAt])
+  @@map("tenant_invitations")
+}
+
+model Permission {
+  code                  String                 @id @db.VarChar(128)
+  scope                 PermissionScope
+  module                String                 @db.VarChar(64)
+  resource              String                 @db.VarChar(64)
+  action                String                 @db.VarChar(64)
+  description           String                 @db.VarChar(300)
+  sensitive             Boolean                @default(false)
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenantRolePermissions TenantRolePermission[]
+  systemRolePermissions SystemRolePermission[]
+
+  @@unique([scope, code])
+  @@index([scope, module])
+  @@map("permissions")
+}
+
+model TenantRole {
+  id          String                 @id @default(cuid()) @db.Text
+  tenantId    String                 @map("tenant_id") @db.Uuid
+  code        String                 @db.VarChar(64)
+  name        String                 @db.VarChar(128)
+  description String?                @db.Text
+  isSystem    Boolean                @default(false) @map("is_system")
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  permissions TenantRolePermission[]
+  memberships TenantMembershipRole[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("tenant_roles")
+}
+
+model TenantRolePermission {
+  tenantId        String          @map("tenant_id") @db.Uuid
+  roleId          String          @map("role_id") @db.Text
+  permissionCode  String          @map("permission_code") @db.VarChar(128)
+  permissionScope PermissionScope @default(TENANT) @map("permission_scope")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  role            TenantRole      @relation(fields: [tenantId, roleId], references: [tenantId, id], onDelete: Restrict)
+  permission      Permission      @relation(fields: [permissionScope, permissionCode], references: [scope, code], onDelete: Restrict)
+
+  @@id([tenantId, roleId, permissionCode])
+  @@map("tenant_role_permissions")
+}
+
+model TenantMembershipRole {
+  tenantId         String           @map("tenant_id") @db.Uuid
+  membershipId     String           @map("membership_id") @db.Text
+  roleId           String           @map("role_id") @db.Text
+  assignedByUserId String           @map("assigned_by_user_id") @db.Text
+  assignedAt       DateTime         @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  membership       TenantMembership @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  role             TenantRole       @relation(fields: [tenantId, roleId], references: [tenantId, id], onDelete: Restrict)
+  assignedBy       User             @relation("MembershipRoleAssigner", fields: [assignedByUserId], references: [id], onDelete: Restrict)
+
+  @@id([tenantId, membershipId, roleId])
+  @@index([tenantId, roleId])
+  @@map("tenant_membership_roles")
+}
+
+model SystemRole {
+  id          String                 @id @default(cuid()) @db.Text
+  code        String                 @unique @db.VarChar(64)
+  name        String                 @db.VarChar(128)
+  description String?                @db.Text
+  isSystem    Boolean                @default(false) @map("is_system")
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  permissions SystemRolePermission[]
+  assignments SystemRoleAssignment[]
+
+  @@map("system_roles")
+}
+
+model SystemRolePermission {
+  roleId          String          @map("role_id") @db.Text
+  permissionCode  String          @map("permission_code") @db.VarChar(128)
+  permissionScope PermissionScope @default(SYSTEM) @map("permission_scope")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  role            SystemRole      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  permission      Permission      @relation(fields: [permissionScope, permissionCode], references: [scope, code], onDelete: Restrict)
+
+  @@id([roleId, permissionCode])
+  @@map("system_role_permissions")
+}
+
+model SystemAdministrator {
+  userId      String                    @id @map("user_id") @db.Text
+  status      SystemAdministratorStatus @default(ACTIVE)
+  authVersion Int                       @default(1) @map("auth_version")
+  createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user        User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  roles       SystemRoleAssignment[]
+
+  @@map("system_administrators")
+}
+
+model SystemRoleAssignment {
+  userId          String              @map("user_id") @db.Text
+  roleId          String              @map("role_id") @db.Text
+  grantedByUserId String              @map("granted_by_user_id") @db.Text
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  administrator   SystemAdministrator @relation(fields: [userId], references: [userId], onDelete: Restrict)
+  role            SystemRole          @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  grantedBy       User                @relation("SystemRoleAssigner", fields: [grantedByUserId], references: [id], onDelete: Restrict)
+
+  @@id([userId, roleId])
+  @@map("system_role_assignments")
+}
+
+model TenantAuditEvent {
+  id                String           @id @default(uuid()) @db.Uuid
+  tenantId          String           @map("tenant_id") @db.Uuid
+  actorMembershipId String           @map("actor_membership_id") @db.Text
+  actorUserId       String           @map("actor_user_id") @db.Text
+  action            String           @db.VarChar(128)
+  targetType        String?          @map("target_type") @db.VarChar(64)
+  targetId          String?          @map("target_id") @db.Text
+  requestId         String?          @map("request_id") @db.VarChar(128)
+  metadata          Json?            @db.JsonB
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  actorMembership   TenantMembership @relation("TenantAuditActor", fields: [tenantId, actorMembershipId, actorUserId], references: [tenantId, id, userId], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, action, createdAt])
+  @@map("tenant_audit_events")
+}
+
+model SystemAuditEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  actorUserId    String   @map("actor_user_id") @db.Text
+  targetTenantId String?  @map("target_tenant_id") @db.Uuid
+  action         String   @db.VarChar(128)
+  targetType     String?  @map("target_type") @db.VarChar(64)
+  targetId       String?  @map("target_id") @db.Text
+  requestId      String?  @map("request_id") @db.VarChar(128)
+  metadata       Json?    @db.JsonB
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor          User     @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  targetTenant   Tenant?  @relation("SystemAuditTargetTenant", fields: [targetTenantId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt])
+  @@index([targetTenantId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("system_audit_events")
+}

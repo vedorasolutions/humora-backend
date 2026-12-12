@@ -21,10 +21,10 @@ export function createBetterAuth(
     database: prismaAdapter(database, { provider: 'postgresql' }),
     session: {
       additionalFields: {
-        tenantId: { type: 'string', required: false, input: false },
-        membershipId: { type: 'string', required: false, input: false },
-        authVersion: { type: 'number', required: false, input: false },
-        absoluteExpiresAt: { type: 'date', required: false, input: false },
+        tenantId: { type: 'string', required: true, input: false },
+        membershipId: { type: 'string', required: true, input: false },
+        authVersion: { type: 'number', required: true, input: false },
+        absoluteExpiresAt: { type: 'date', required: true, input: false },
       },
     },
     emailAndPassword: { enabled: false },

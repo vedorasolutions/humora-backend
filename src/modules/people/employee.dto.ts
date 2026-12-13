@@ -24,7 +24,7 @@ const allowed = new Set([
   ),
 ]);
 export type Fields = Record<string, string>;
-export function parseEmployee(payload: string) {
+export function parseEmployee(payload: string, current?: Fields) {
   let obj: unknown;
   try {
     obj = JSON.parse(payload);
@@ -32,8 +32,20 @@ export function parseEmployee(payload: string) {
     check(false, 'Invalid form.');
   }
   check(obj && typeof obj === 'object' && !Array.isArray(obj), 'Invalid form.');
+  if (current) {
+    const editable = new Set(
+      'revision preferredName personalEmail mobile alternatePhone bloodGroup currentAddress permanentAddress emergencyName relationship emergencyPhone emergencyName2 relationship2 emergencyPhone2 education experience'.split(
+        ' ',
+      ),
+    );
+    check(
+      Object.keys(obj).every((k) => editable.has(k)),
+      'Only personal contact and background fields can be changed.',
+    );
+    obj = { ...current, ...obj };
+  }
   const data: Fields = {};
-  for (const [k, v] of Object.entries(obj)) {
+  for (const [k, v] of Object.entries(obj as object)) {
     check(
       allowed.has(k) &&
         typeof v === 'string' &&

@@ -78,6 +78,39 @@ export class Scope {
     if (!e) throw new NotFoundException('Employee not found.');
     return e;
   }
+  async linked(tx: Tx) {
+    return tx.employee.findFirst({
+      where: {
+        ...this.people,
+        membershipId: this.actor.membershipId,
+        membership: { status: 'ACTIVE' },
+        status: { in: eligible },
+        joiningDate: { lte: this.today },
+      },
+      select: { id: true, branchId: true },
+    });
+  }
+  async self(tx: Tx) {
+    const me = await this.linked(tx);
+    if (!me)
+      throw new NotFoundException(
+        'No eligible employee linked to this account.',
+      );
+    return me;
+  }
+  async teamDocuments(tx: Tx) {
+    if (!this.has('members.read')) return false;
+    if (this.has('documents.read')) return true;
+    // The built-in manager role can review verified files without an HR library grant.
+    return !!(await tx.tenantMembershipRole.findFirst({
+      where: {
+        tenantId: this.tenantId,
+        membershipId: this.actor.membershipId,
+        role: { isSystem: true, code: 'MANAGER' },
+      },
+      select: { roleId: true },
+    }));
+  }
 }
 @Injectable()
 export class Access {
@@ -87,7 +120,7 @@ export class Access {
   ) {}
   async run<T>(
     actor: Actor,
-    permission: string,
+    permission: string | null,
     write: boolean,
     fn: (tx: Tx, s: Scope) => Promise<T>,
   ) {
@@ -117,7 +150,7 @@ export class Access {
             new Intl.DateTimeFormat('sv-SE', { timeZone }).format(new Date()),
           ),
         );
-        s.need(permission);
+        if (permission !== null) s.need(permission);
         return fn(tx, s);
       });
     } catch (e) {

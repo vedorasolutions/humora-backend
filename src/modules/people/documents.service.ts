@@ -55,6 +55,60 @@ const include = {
   versions: { orderBy: { version: 'desc' } },
 } as const;
 type Row = Prisma.DocumentGetPayload<{ include: typeof include }>;
+export type Audience = 'mine' | 'company' | { report: string };
+function replaceable(row: Row, p: Actor) {
+  const latest = row.versions[0];
+  return latest.uploader === p.membershipId || latest.status === 'Rejected';
+}
+async function portalRows(tx: Tx, s: Scope, audience: Audience, id?: string) {
+  const me = await s.self(tx);
+  const team = typeof audience === 'object';
+  if (team) {
+    requireAccess(await s.teamDocuments(tx));
+    await tx.employee.findFirstOrThrow({
+      where: { ...s.people, id: uuid(audience.report), managerId: me.id },
+      select: { id: true },
+    });
+  }
+  const owner = audience === 'company' ? 'Organization' : 'Employee';
+  const where: Prisma.DocumentWhereInput = {
+    tenantId: s.tenantId,
+    archived: false,
+    id: id ? uuid(id) : undefined,
+    type: {
+      owner,
+      confidential: false,
+      active: true,
+      category: { active: true },
+    },
+    ...(team
+      ? {
+          employee: {
+            is: { ...s.people, id: audience.report, managerId: me.id },
+          },
+        }
+      : audience === 'mine'
+        ? { employeeId: me.id }
+        : {
+            employeeId: null,
+            OR: [
+              { allBranches: true },
+              { branches: { some: { branchId: me.branchId } } },
+            ],
+          }),
+  };
+  const rows = await tx.document.findMany({
+    where,
+    include: { ...include, versions: { ...include.versions, take: 1 } },
+  });
+  return rows.filter(
+    (r) =>
+      r.versions.length &&
+      (audience === 'mine' ||
+        r.versions[0].status === 'Verified' ||
+        (audience === 'company' && r.versions[0].status === 'Not required')),
+  );
+}
 function visible(s: Scope): Prisma.DocumentWhereInput {
   return {
     tenantId: s.tenantId,
@@ -199,87 +253,194 @@ export class DocumentsService {
       return tx.documentType.create({ data: { tenantId, ...data } });
     });
   }
-  upload(p: Actor, d: FileDto, file: Upload) {
-    const { tenantId } = p;
-    return this.storage.save(tenantId, file, false, (meta) =>
-      this.access.run(p, 'documents.manage', true, async (tx, s) => {
-        s.need('documents.read');
-        const current = d.documentId ? await find(tx, s, d.documentId) : null;
-        if (current) {
-          requireAccess(canChange(s, current));
-          check(!current.archived, 'Restore before replacing.');
-        }
-        const type = await tx.documentType.findFirstOrThrow({
-          where: {
-            tenantId,
-            id: uuid(current?.typeId || d.typeId || ''),
-            active: true,
-            category: { active: true },
-          },
-        });
-        if (type.confidential) s.need('documents.confidential');
-        const issue = d.issue ? date(d.issue) : null,
-          expiry = d.expiry ? date(d.expiry) : null;
-        check(!type.issueRequired || issue, 'Issue date required.');
-        check(!type.expiryRequired || expiry, 'Expiry date required.');
-        check(
-          !issue || !expiry || issue <= expiry,
-          'Expiry precedes issue date.',
-        );
-        let documentId = current?.id;
-        if (!documentId) {
-          check(
-            (type.owner === 'Employee') === !!d.employeeId,
-            'Incorrect owner.',
-          );
-          if (d.employeeId) await s.person(tx, d.employeeId);
-          const ids = d.branches ? d.branches.split(',').map(uuid) : [];
-          check(
-            !d.employeeId || !ids.length,
-            'Employee visibility follows branch.',
-          );
-          if (!d.employeeId && !ids.length) requireAccess(!s.branches);
-          for (const id of ids) s.branch(id);
-          if (ids.length)
-            check(
-              (await tx.branch.count({
-                where: { tenantId, id: { in: ids }, status: 'ACTIVE' },
-              })) === ids.length,
-              'Invalid branches.',
-            );
-          const doc = await tx.document.create({
-            data: {
-              tenantId,
-              typeId: type.id,
-              employeeId: d.employeeId,
-              archived: false,
-              allBranches: !d.employeeId && !ids.length,
-            },
-          });
-          documentId = doc.id;
-          if (ids.length)
-            await tx.documentBranch.createMany({
-              data: ids.map((branchId) => ({
-                tenantId,
-                documentId: doc.id,
-                branchId,
-              })),
-            });
-        }
-        await tx.documentVersion.create({
-          data: {
-            ...meta,
-            tenantId,
-            documentId,
-            version: (current?.versions[0].version ?? 0) + 1,
+  portal(p: Actor, audience: Audience) {
+    return this.access.run(p, null, false, async (tx, s) => {
+      const rows = await portalRows(tx, s, audience);
+      const types = await tx.documentType.findMany({
+        where: {
+          tenantId: p.tenantId,
+          owner: audience === 'company' ? 'Organization' : 'Employee',
+          active: true,
+          confidential: false,
+          category: { active: true },
+          ...(audience === 'mine'
+            ? {}
+            : { id: { in: rows.map((r) => r.typeId) } }),
+        },
+        select: {
+          id: true,
+          name: true,
+          owner: true,
+          active: true,
+          categoryId: true,
+          mandatory: true,
+          issueRequired: true,
+          expiryRequired: true,
+        },
+      });
+      return {
+        types,
+        categories: types.map((t) => ({ id: t.categoryId, active: true })),
+        branches: [],
+        today: s.today,
+        global: false,
+        rows: rows.map((row) => {
+          const {
+            id,
+            version,
+            filename,
+            mime,
+            size,
             issue,
             expiry,
-            uploader: p.membershipId,
-            status: type.verify ? 'Pending' : 'Not required',
-          },
-        });
-        return { id: documentId };
-      }),
+            createdAt,
+            status,
+            rejection,
+          } = row.versions[0];
+          return {
+            id: row.id,
+            typeId: row.typeId,
+            archived: false,
+            branches: [],
+            allBranches: row.allBranches,
+            verify: false,
+            manage: audience === 'mine' && replaceable(row, p),
+            versions: [
+              {
+                id,
+                version,
+                filename,
+                mime,
+                size,
+                issue,
+                expiry,
+                createdAt,
+                status,
+                ...(audience === 'mine' ? { rejection } : {}),
+              },
+            ],
+          };
+        }),
+      };
+    });
+  }
+  async portalFile(
+    p: Actor,
+    audience: Audience,
+    id: string,
+    version: string,
+    preview: boolean,
+  ) {
+    const v = await this.access.run(p, null, false, async (tx, s) => {
+      const [row] = await portalRows(tx, s, audience, id);
+      if (!row || row.versions[0].id !== version) throw new NotFoundException();
+      return row.versions[0];
+    });
+    return this.storage.open(p.tenantId, v.id, v.mime, v.filename, preview);
+  }
+  upload(p: Actor, input: FileDto, file: Upload, self = false) {
+    const { tenantId } = p;
+    return this.storage.save(tenantId, file, false, (meta) =>
+      this.access.run(
+        p,
+        self ? null : 'documents.manage',
+        true,
+        async (tx, s) => {
+          if (!self) s.need('documents.read');
+          else
+            check(
+              input.employeeId === undefined && input.branches === undefined,
+              'Document owner is determined by your session.',
+            );
+          const d = self
+            ? { ...input, employeeId: (await s.self(tx)).id }
+            : input;
+          const current = d.documentId
+            ? self
+              ? (await portalRows(tx, s, 'mine', d.documentId))[0]
+              : await find(tx, s, d.documentId)
+            : null;
+          if (self && d.documentId) {
+            if (!current) throw new NotFoundException();
+            requireAccess(replaceable(current, p));
+          }
+          if (current) {
+            requireAccess(canChange(s, current));
+            check(!current.archived, 'Restore before replacing.');
+          }
+          const type = await tx.documentType.findFirstOrThrow({
+            where: {
+              tenantId,
+              id: uuid(current?.typeId || d.typeId || ''),
+              ...(self ? { owner: 'Employee', confidential: false } : {}),
+              active: true,
+              category: { active: true },
+            },
+          });
+          if (type.confidential) s.need('documents.confidential');
+          const issue = d.issue ? date(d.issue) : null,
+            expiry = d.expiry ? date(d.expiry) : null;
+          check(!type.issueRequired || issue, 'Issue date required.');
+          check(!type.expiryRequired || expiry, 'Expiry date required.');
+          check(
+            !issue || !expiry || issue <= expiry,
+            'Expiry precedes issue date.',
+          );
+          let documentId = current?.id;
+          if (!documentId) {
+            check(
+              (type.owner === 'Employee') === !!d.employeeId,
+              'Incorrect owner.',
+            );
+            if (d.employeeId) await s.person(tx, d.employeeId);
+            const ids = d.branches ? d.branches.split(',').map(uuid) : [];
+            check(
+              !d.employeeId || !ids.length,
+              'Employee visibility follows branch.',
+            );
+            if (!d.employeeId && !ids.length) requireAccess(!s.branches);
+            for (const id of ids) s.branch(id);
+            if (ids.length)
+              check(
+                (await tx.branch.count({
+                  where: { tenantId, id: { in: ids }, status: 'ACTIVE' },
+                })) === ids.length,
+                'Invalid branches.',
+              );
+            const doc = await tx.document.create({
+              data: {
+                tenantId,
+                typeId: type.id,
+                employeeId: d.employeeId,
+                archived: false,
+                allBranches: !d.employeeId && !ids.length,
+              },
+            });
+            documentId = doc.id;
+            if (ids.length)
+              await tx.documentBranch.createMany({
+                data: ids.map((branchId) => ({
+                  tenantId,
+                  documentId: doc.id,
+                  branchId,
+                })),
+              });
+          }
+          await tx.documentVersion.create({
+            data: {
+              ...meta,
+              tenantId,
+              documentId,
+              version: (current?.versions[0].version ?? 0) + 1,
+              issue,
+              expiry,
+              uploader: p.membershipId,
+              status: type.verify ? 'Pending' : 'Not required',
+            },
+          });
+          return { id: documentId };
+        },
+      ),
     );
   }
   decision(p: Actor, id: string, d: DecisionDto) {

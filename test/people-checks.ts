@@ -93,6 +93,31 @@ export async function verifyPeople(
     expect(create.body.inviteFailed).toBeUndefined();
     const id: string = create.body.id;
     const employeeCookie = await login();
+    const portal = '/api/v1/self-service';
+    const mine = (path = '') =>
+      api.get(portal + path).set('Cookie', employeeCookie);
+    await api.get(portal).expect(401);
+    expect((await get(portal).expect(200)).body).toEqual({ linked: false });
+    const self = await mine().expect(200);
+    expect(self.body.employee.id).toBe(id);
+    expect(self.body.employee.masked.accountNumber).toBe('••••6789');
+    expect(self.body.employee.secrets).toBeUndefined();
+    for (const field of [
+      'employeeId',
+      'managerId',
+      'officialEmail',
+      'status',
+      'role',
+      'accountNumber',
+      'firstName',
+      'branchId',
+    ]) {
+      await api
+        .put(portal)
+        .set('Cookie', employeeCookie)
+        .send({ payload: JSON.stringify({ [field]: boss, revision: '2' }) })
+        .expect(400);
+    }
     await api.get(people).set('Cookie', employeeCookie).expect(403);
     await api.get(docs).set('Cookie', employeeCookie).expect(403);
     expect((await get(people).expect(200)).body).toHaveLength(3);
@@ -221,6 +246,9 @@ export async function verifyPeople(
       .send({ versionId: (await latest()).id, action: 'Verify' })
       .expect(201);
     expect((await latest()).status).toBe('Verified');
+    await mine(
+      '/documents/company/' + orgId + '/versions/' + (await latest()).id,
+    ).expect(200);
     await orgFile(orgId).expect(201);
     const replacement = await latest();
     expect(replacement.status).toBe('Pending');
@@ -235,6 +263,249 @@ export async function verifyPeople(
       .expect(201);
     for (const action of ['Archive', 'Restore'])
       await post(orgAction, { action, versionId: replacement.id }).expect(201);
+    const edit = {
+      revision: '3',
+      personalEmail: 'updated@example.invalid',
+      preferredName: 'Mae',
+      education: '["BA"]',
+    };
+    await api
+      .put(portal)
+      .set('Cookie', employeeCookie)
+      .field('payload', JSON.stringify(edit))
+      .attach(
+        'file',
+        Buffer.from('ffd8ffe000104a464946ffd9', 'hex'),
+        'photo.jpg',
+      )
+      .expect(200);
+    await mine('/photo').expect(200);
+    expect((await mine().expect(200)).body.employee.profile).toMatchObject({
+      preferredName: 'Mae',
+      personalEmail: edit.personalEmail,
+    });
+    expect(
+      (
+        await api
+          .get('/api/v1/auth/get-session')
+          .set('Cookie', employeeCookie)
+          .expect(200)
+      ).body.user.email,
+    ).toBe(email);
+    const report: string = (
+      await post(people, {
+        payload: JSON.stringify({
+          ...form,
+          firstName: 'Report',
+          managerId: id,
+          pan: 'ABCDE1234Z',
+        }),
+      }).expect(201)
+    ).body.id;
+    const team = '/team/' + report;
+    expect(
+      (await mine('/team').expect(200)).body.rows.map(
+        (r: { id: string }) => r.id,
+      ),
+    ).toEqual([report]);
+    const view = await mine(team).expect(200);
+    expect(Object.keys(view.body).sort()).toEqual([
+      'branch',
+      'canViewDocuments',
+      'code',
+      'department',
+      'designation',
+      'employmentType',
+      'firstName',
+      'id',
+      'joiningDate',
+      'lastName',
+      'photo',
+      'status',
+    ]);
+    await mine('/team/' + boss).expect(404);
+    await mine(team + '/documents').expect(403);
+    const own = '/documents/mine';
+    expect((await mine(own).expect(200)).body.rows).toHaveLength(0);
+    await mine(own + '/' + documentId + '/versions/' + versions[0].id).expect(
+      404,
+    );
+    const publicType = await post(docs + '/types', {
+      ...common,
+      name: 'Certificate',
+      categoryId,
+      owner: 'Employee',
+      verify: true,
+      confidential: false,
+      mandatory: true,
+      issueRequired: false,
+      expiryRequired: false,
+    }).expect(201);
+    const sendFile = () =>
+      api
+        .post(portal + own)
+        .set('Cookie', employeeCookie)
+        .field('typeId', String(publicType.body.id));
+    await sendFile()
+      .field('employeeId', boss)
+      .attach('file', Buffer.from(pdf), 'cv.pdf')
+      .expect(400);
+    const myDoc: string = (
+      await sendFile().attach('file', Buffer.from(pdf), 'cv.pdf').expect(201)
+    ).body.id;
+    await sendFile()
+      .field('documentId', myDoc)
+      .attach('file', Buffer.from(pdf), 'cv2.pdf')
+      .expect(201);
+    const myVersion = (await mine(own).expect(200)).body.rows[0]
+      .versions[0] as { id: string; version: number };
+    expect(myVersion.version).toBe(2);
+    await mine(own + '/' + myDoc + '/versions/' + myVersion.id).expect(200);
+    const otherDoc: string = (
+      await api
+        .post(docs)
+        .set('Cookie', cookie)
+        .field('employeeId', report)
+        .field('typeId', String(publicType.body.id))
+        .attach('file', Buffer.from(pdf), 'report.pdf')
+        .expect(201)
+    ).body.id;
+    const otherVersion: string = (await get(docs + '?employeeId=' + report))
+      .body.rows[0].versions[0].id;
+    const otherPath = '/' + otherDoc + '/versions/' + otherVersion;
+    await mine(own + otherPath).expect(404);
+    await sendFile()
+      .field('documentId', otherDoc)
+      .attach('file', Buffer.from(pdf), 'cv.pdf')
+      .expect(404);
+    const manager = await pool.query<{
+      role_id: string;
+      membership_id: string;
+    }>(
+      `INSERT INTO tenant_membership_roles(tenant_id,membership_id,role_id,assigned_by_user_id,assigned_at)
+       SELECT e.tenant_id,e.membership_id,r.id,m.user_id,now()
+       FROM employees e JOIN tenant_roles r ON r.tenant_id=e.tenant_id
+       JOIN tenant_memberships m ON m.tenant_id=e.tenant_id AND m.id=e.membership_id
+       WHERE e.tenant_id=$1 AND e.id=$2 AND r.code='MANAGER'
+       RETURNING role_id,membership_id`,
+      [tenantId, id],
+    );
+    await mine(team + '/documents' + otherPath).expect(404);
+    await api
+      .post(docs + '/' + otherDoc + '/decision')
+      .set('Cookie', employeeCookie)
+      .send({ versionId: otherVersion, action: 'Verify' })
+      .expect(201);
+    // The built-in Manager can only read the direct report's verified file.
+    await pool.query(
+      "DELETE FROM tenant_role_permissions p USING tenant_roles r WHERE r.tenant_id=$1 AND r.code='EMPLOYEE' AND p.tenant_id=r.tenant_id AND p.role_id=r.id AND p.permission_code LIKE 'tenant.documents.%'",
+      [tenantId],
+    );
+    await api.get(docs).set('Cookie', employeeCookie).expect(403);
+    await mine(team + '/documents' + otherPath).expect(200);
+    await api
+      .put(people + '/' + report)
+      .set('Cookie', cookie)
+      .send({
+        payload: JSON.stringify({ ...form, managerId: boss, revision: '1' }),
+      })
+      .expect(200);
+    await mine(team).expect(404);
+    await mine(team + '/documents' + otherPath).expect(404);
+    await pool.query(
+      'DELETE FROM tenant_membership_roles WHERE tenant_id=$1 AND membership_id=$2 AND role_id=$3',
+      [tenantId, manager.rows[0].membership_id, manager.rows[0].role_id],
+    );
+    expect((await mine('/team')).body.rows).toHaveLength(0);
+    const otherBranch: string = (
+      await post('/api/v1/tenant-admin/branches', {
+        name: 'South',
+        code: 'south',
+      }).expect(201)
+    ).body.id;
+    for (const b of [branchId, otherBranch])
+      await post('/api/v1/organization/holidays', {
+        name: b === branchId ? 'Local' : 'Other',
+        date: b === branchId ? '2028-01-01' : '2028-01-02',
+        allBranches: false,
+        branchIds: [b],
+      }).expect(201);
+    await post('/api/v1/organization/weekly-offs', { days: [6, 7] }).expect(
+      201,
+    );
+    await post('/api/v1/organization/weekly-offs', {
+      branchId,
+      days: [5],
+    }).expect(201);
+    const cal = (await mine().expect(200)).body.calendar[0];
+    expect(cal.days).toEqual([5]);
+    expect(cal.holidays).toHaveLength(1);
+    expect(cal.holidays[0].name).toBe('Local');
+    await api
+      .post(docs)
+      .set('Cookie', cookie)
+      .field('typeId', String(orgType.body.id))
+      .field('branches', otherBranch)
+      .field('issue', '2024-01-01')
+      .field('expiry', '2027-01-01')
+      .attach('file', Buffer.from(pdf), 'other.pdf')
+      .expect(201);
+    const handout = await post(docs + '/types', {
+      ...common,
+      name: 'Handout',
+      categoryId,
+      owner: 'Organization',
+      verify: false,
+      confidential: false,
+      mandatory: false,
+      issueRequired: false,
+      expiryRequired: false,
+    }).expect(201);
+    const hidden = await api
+      .post(docs)
+      .set('Cookie', cookie)
+      .field('typeId', String(handout.body.id))
+      .field('branches', otherBranch)
+      .attach('file', Buffer.from(pdf), 'hidden.pdf')
+      .expect(201);
+    const hiddenVersion = (await get(docs)).body.rows.find(
+      (r: { id: string }) => r.id === hidden.body.id,
+    ).versions[0].id as string;
+    await mine(
+      '/documents/company/' + hidden.body.id + '/versions/' + hiddenVersion,
+    ).expect(404);
+    expect(
+      (await mine('/documents/company').expect(200)).body.rows,
+    ).toHaveLength(0);
+    await api
+      .post(docs)
+      .set('Cookie', cookie)
+      .field('typeId', String(handout.body.id))
+      .attach('file', Buffer.from(pdf), 'global.pdf')
+      .expect(201);
+    expect((await mine('/documents/company')).body.rows).toHaveLength(1);
+    await post(people, {
+      payload: JSON.stringify({
+        ...form,
+        branchId: otherBranch,
+        managerId: id,
+      }),
+    })
+      .expect(201)
+      .then(async (result) => {
+        await mine('/team/' + result.body.id).expect(404);
+        await api
+          .put(people + '/' + result.body.id)
+          .set('Cookie', cookie)
+          .send({
+            payload: JSON.stringify({
+              ...form,
+              branchId: otherBranch,
+              revision: '1',
+            }),
+          })
+          .expect(200);
+      });
     await post(people + '/' + id + '/status', {
       status: 'Notice Period',
       lastWorkingDate: '2099-01-01',
@@ -246,6 +517,7 @@ export async function verifyPeople(
       lastWorkingDate: '2021-01-01',
     }).expect(201);
     await api.get(people).set('Cookie', employeeCookie).expect(401);
+    await mine().expect(401);
   } finally {
     if (previous) process.env.EMPLOYEE_ENCRYPTION_KEY = previous;
     else delete process.env.EMPLOYEE_ENCRYPTION_KEY;
@@ -253,11 +525,17 @@ export async function verifyPeople(
       'DELETE FROM document_versions WHERE tenant_id=$1 RETURNING id',
       [tenantId],
     );
-    for (const { id } of files.rows)
+    const photos = await pool.query<{ id: string }>(
+      'SELECT photo_id as id FROM employees WHERE tenant_id=$1 AND photo_id IS NOT NULL',
+      [tenantId],
+    );
+    for (const { id } of [...files.rows, ...photos.rows])
       await unlink(
         resolve(process.env.PRIVATE_STORAGE_DIR || '.private', tenantId, id),
       );
     for (const table of [
+      'weekly_offs',
+      'holidays',
       'document_branches',
       'documents',
       'document_types',

@@ -15,6 +15,8 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import { AuthModule } from '../../auth/auth.module.js';
+import { PortalController } from './portal.controller.js';
+import { PortalService } from './portal.service.js';
 import { AuthGuard } from '../../auth/auth.guard.js';
 import { PermissionGuard } from '../../auth/permission.guard.js';
 import { RequireTenantPermission as Need } from '../../auth/permission.decorator.js';
@@ -175,7 +177,13 @@ class DocumentsController {
 }
 @Module({
   imports: [AuthModule, TenantAdminModule],
-  controllers: [EmployeesController, DocumentsController],
-  providers: [Access, Storage, EmployeesService, DocumentsService],
+  controllers: [EmployeesController, DocumentsController, PortalController],
+  providers: [
+    Access,
+    Storage,
+    EmployeesService,
+    DocumentsService,
+    PortalService,
+  ],
 })
 export class PeopleModule {}

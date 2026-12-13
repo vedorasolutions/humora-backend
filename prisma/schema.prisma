@@ -141,6 +141,9 @@ model Verification {
 }
 
 model Tenant {
+  leaveConfig       LeaveConfig?
+  leaveTypes        LeaveType[]
+  leavePolicies     LeavePolicy[]
   versions          DocumentVersion[]  @relation("DocumentVersiontenant")
   documentBranches  DocumentBranch[]   @relation("DocumentBranchtenant")
   documents         Document[]         @relation("Documenttenant")
@@ -591,47 +594,51 @@ model WeeklyOff {
 }
 
 model Employee {
-  documents         Document[]        @relation("Documentemployee")
-  events            EmploymentEvent[] @relation("EmploymentEventemployee")
-  id                String            @id @default(uuid()) @db.Uuid
-  tenant            Tenant            @relation("Employeetenant", fields: [tenantId], references: [id], onDelete: Restrict)
-  tenantId          String            @map("tenant_id") @db.Uuid
+  leaveAssignments  LeaveAssignment[]
+  leaveApplications LeaveApplication[]
+  leaveSlots        LeaveSlot[]
+  leaveEntries      LeaveEntry[]
+  documents         Document[]         @relation("Documentemployee")
+  events            EmploymentEvent[]  @relation("EmploymentEventemployee")
+  id                String             @id @default(uuid()) @db.Uuid
+  tenant            Tenant             @relation("Employeetenant", fields: [tenantId], references: [id], onDelete: Restrict)
+  tenantId          String             @map("tenant_id") @db.Uuid
   code              String
-  firstName         String            @map("first_name")
-  lastName          String?           @map("last_name")
-  joiningDate       DateTime          @map("joining_date") @db.Date
+  firstName         String             @map("first_name")
+  lastName          String?            @map("last_name")
+  joiningDate       DateTime           @map("joining_date") @db.Date
   status            String
-  branch            Branch            @relation("Employeebranch", fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
-  branchId          String            @map("branch_id") @db.Uuid
-  department        Department?       @relation("Employeedepartment", fields: [tenantId, departmentId], references: [tenantId, id], onDelete: Restrict)
-  departmentId      String?           @map("department_id") @db.Uuid
-  designation       Designation?      @relation("Employeedesignation", fields: [tenantId, designationId], references: [tenantId, id], onDelete: Restrict)
-  designationId     String?           @map("designation_id") @db.Uuid
-  employmentType    EmploymentType?   @relation("EmployeeemploymentType", fields: [tenantId, employmentTypeId], references: [tenantId, id], onDelete: Restrict)
-  employmentTypeId  String?           @map("employment_type_id") @db.Uuid
-  grade             Grade?            @relation("Employeegrade", fields: [tenantId, gradeId], references: [tenantId, id], onDelete: Restrict)
-  gradeId           String?           @map("grade_id") @db.Uuid
-  shift             Shift?            @relation("Employeeshift", fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Restrict)
-  shiftId           String?           @map("shift_id") @db.Uuid
-  bank              Bank?             @relation("Employeebank", fields: [tenantId, bankId], references: [tenantId, id], onDelete: Restrict)
-  bankId            String?           @map("bank_id") @db.Uuid
-  manager           Employee?         @relation("Employeemanager", fields: [tenantId, managerId], references: [tenantId, id], onDelete: Restrict)
-  managerId         String?           @map("manager_id") @db.Uuid
-  headsDepartment   Department?       @relation("EmployeeheadsDepartment", fields: [tenantId, headsDepartmentId], references: [tenantId, id], onDelete: Restrict)
-  headsDepartmentId String?           @map("heads_department_id") @db.Uuid
-  membership        TenantMembership? @relation("Employeemembership", fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
-  membershipId      String?           @map("membership_id")
-  portalEmail       String?           @map("portal_email")
+  branch            Branch             @relation("Employeebranch", fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  branchId          String             @map("branch_id") @db.Uuid
+  department        Department?        @relation("Employeedepartment", fields: [tenantId, departmentId], references: [tenantId, id], onDelete: Restrict)
+  departmentId      String?            @map("department_id") @db.Uuid
+  designation       Designation?       @relation("Employeedesignation", fields: [tenantId, designationId], references: [tenantId, id], onDelete: Restrict)
+  designationId     String?            @map("designation_id") @db.Uuid
+  employmentType    EmploymentType?    @relation("EmployeeemploymentType", fields: [tenantId, employmentTypeId], references: [tenantId, id], onDelete: Restrict)
+  employmentTypeId  String?            @map("employment_type_id") @db.Uuid
+  grade             Grade?             @relation("Employeegrade", fields: [tenantId, gradeId], references: [tenantId, id], onDelete: Restrict)
+  gradeId           String?            @map("grade_id") @db.Uuid
+  shift             Shift?             @relation("Employeeshift", fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Restrict)
+  shiftId           String?            @map("shift_id") @db.Uuid
+  bank              Bank?              @relation("Employeebank", fields: [tenantId, bankId], references: [tenantId, id], onDelete: Restrict)
+  bankId            String?            @map("bank_id") @db.Uuid
+  manager           Employee?          @relation("Employeemanager", fields: [tenantId, managerId], references: [tenantId, id], onDelete: Restrict)
+  managerId         String?            @map("manager_id") @db.Uuid
+  headsDepartment   Department?        @relation("EmployeeheadsDepartment", fields: [tenantId, headsDepartmentId], references: [tenantId, id], onDelete: Restrict)
+  headsDepartmentId String?            @map("heads_department_id") @db.Uuid
+  membership        TenantMembership?  @relation("Employeemembership", fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  membershipId      String?            @map("membership_id")
+  portalEmail       String?            @map("portal_email")
   profile           Json
   secrets           String?
-  photoId           String?           @map("photo_id") @db.Uuid
-  photoMime         String?           @map("photo_mime")
-  photoSize         Int?              @map("photo_size")
-  lastWorkingDate   DateTime?         @map("last_working_date") @db.Date
-  separationType    String?           @map("separation_type")
+  photoId           String?            @map("photo_id") @db.Uuid
+  photoMime         String?            @map("photo_mime")
+  photoSize         Int?               @map("photo_size")
+  lastWorkingDate   DateTime?          @map("last_working_date") @db.Date
+  separationType    String?            @map("separation_type")
   reason            String?
   revision          Int
-  reports           Employee[]        @relation("Employeemanager")
+  reports           Employee[]         @relation("Employeemanager")
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -742,4 +749,164 @@ model DocumentVersion {
   @@unique([tenantId, id])
   @@unique([tenantId, documentId, version])
   @@map("document_versions")
+}
+
+model LeaveType {
+  leaveRules        LeaveRule[]
+  leaveApplications LeaveApplication[]
+  leaveEntries      LeaveEntry[]
+  id                String             @id @default(uuid()) @db.Uuid
+  tenantId          String             @map("tenant_id") @db.Uuid
+  name              String
+  code              String
+  description       String
+  paid              Boolean
+  allocated         Boolean
+  active            Boolean
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("leave_type")
+}
+
+model LeavePolicy {
+  leaveRules        LeaveRule[]
+  leaveConfigs      LeaveConfig[]
+  leaveAssignments  LeaveAssignment[]
+  leaveApplications LeaveApplication[]
+  id                String             @id @default(uuid()) @db.Uuid
+  tenantId          String             @map("tenant_id") @db.Uuid
+  name              String
+  created           DateTime           @default(now()) @db.Timestamptz(6)
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("leave_policy")
+}
+
+model LeaveRule {
+  id       String      @id @default(uuid()) @db.Uuid
+  tenantId String      @map("tenant_id") @db.Uuid
+  policyId String      @db.Uuid
+  typeId   String      @db.Uuid
+  config   Json
+  policy   LeavePolicy @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+  type     LeaveType   @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, policyId, typeId])
+  @@map("leave_rule")
+}
+
+model LeaveConfig {
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  id       String       @id @default(uuid()) @db.Uuid
+  tenantId String       @map("tenant_id") @db.Uuid
+  month    Int
+  policyId String?      @db.Uuid
+  policy   LeavePolicy? @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId])
+  @@map("leave_config")
+}
+
+model LeaveAssignment {
+  id         String      @id @default(uuid()) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  employeeId String      @db.Uuid
+  cycle      DateTime    @db.Date
+  policyId   String      @db.Uuid
+  joined     DateTime    @db.Date
+  employee   Employee    @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  policy     LeavePolicy @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, employeeId, cycle])
+  @@map("leave_assignment")
+}
+
+model LeaveApplication {
+  leaveSlots   LeaveSlot[]
+  leaveEntries LeaveEntry[]
+  leaveEvents  LeaveEvent[]
+  id           String       @id @default(uuid()) @db.Uuid
+  tenantId     String       @map("tenant_id") @db.Uuid
+  employeeId   String       @db.Uuid
+  cycle        DateTime     @db.Date
+  policyId     String       @db.Uuid
+  typeId       String       @db.Uuid
+  snapshot     Json
+  start        DateTime     @db.Date
+  end          DateTime     @db.Date
+  part         String
+  days         Decimal      @db.Decimal(10, 4)
+  reason       String
+  status       String
+  cancelling   Boolean
+  fileId       String?      @db.Uuid
+  filename     String?
+  mime         String?
+  created      DateTime     @default(now()) @db.Timestamptz(6)
+  actor        String
+  employee     Employee     @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  policy       LeavePolicy  @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+  type         LeaveType    @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, id, employeeId])
+  @@map("leave_application")
+}
+
+model LeaveSlot {
+  id            String           @id @default(uuid()) @db.Uuid
+  tenantId      String           @map("tenant_id") @db.Uuid
+  employeeId    String           @db.Uuid
+  applicationId String           @db.Uuid
+  day           DateTime         @db.Date
+  part          String
+  employee      Employee         @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  application   LeaveApplication @relation(fields: [tenantId, applicationId, employeeId], references: [tenantId, id, employeeId], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, employeeId, day, part])
+  @@map("leave_slot")
+}
+
+model LeaveEntry {
+  id            String            @id @default(uuid()) @db.Uuid
+  tenantId      String            @map("tenant_id") @db.Uuid
+  employeeId    String            @db.Uuid
+  cycle         DateTime          @db.Date
+  typeId        String            @db.Uuid
+  applicationId String?           @db.Uuid
+  kind          String
+  amount        Decimal           @db.Decimal(10, 4)
+  period        DateTime?         @db.Date
+  actor         String
+  reason        String
+  created       DateTime          @default(now()) @db.Timestamptz(6)
+  employee      Employee          @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  type          LeaveType         @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
+  application   LeaveApplication? @relation(fields: [tenantId, applicationId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, employeeId, cycle, typeId, period])
+  @@unique([tenantId, applicationId, kind])
+  @@map("leave_entry")
+}
+
+model LeaveEvent {
+  id            String           @id @default(uuid()) @db.Uuid
+  tenantId      String           @map("tenant_id") @db.Uuid
+  applicationId String           @db.Uuid
+  action        String
+  actor         String
+  reason        String
+  created       DateTime         @default(now()) @db.Timestamptz(6)
+  application   LeaveApplication @relation(fields: [tenantId, applicationId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("leave_event")
 }

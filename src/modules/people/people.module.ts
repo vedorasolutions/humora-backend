@@ -14,6 +14,8 @@ import {
   Header,
   StreamableFile,
 } from '@nestjs/common';
+import { LeaveController } from './leave.controller.js';
+import { LeaveService } from './leave.service.js';
 import { AuthModule } from '../../auth/auth.module.js';
 import { PortalController } from './portal.controller.js';
 import { PortalService } from './portal.service.js';
@@ -177,8 +179,14 @@ class DocumentsController {
 }
 @Module({
   imports: [AuthModule, TenantAdminModule],
-  controllers: [EmployeesController, DocumentsController, PortalController],
+  controllers: [
+    LeaveController,
+    EmployeesController,
+    DocumentsController,
+    PortalController,
+  ],
   providers: [
+    LeaveService,
     Access,
     Storage,
     EmployeesService,

@@ -43,7 +43,7 @@ function personal(profile: Prisma.JsonValue) {
       .map((k) => [k, fields[k]]),
   );
 }
-async function calendar(
+export async function calendar(
   tx: Tx,
   s: Scope,
   branches: { id: string; name: string }[],

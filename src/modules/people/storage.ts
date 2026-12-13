@@ -96,7 +96,12 @@ export class Storage {
         .withTenant(tenant, (tx) =>
           photo
             ? tx.employee.count({ where: { tenantId: tenant, photoId: id } })
-            : tx.documentVersion.count({ where: { tenantId: tenant, id } }),
+            : Promise.all([
+                tx.documentVersion.count({ where: { tenantId: tenant, id } }),
+                tx.leaveApplication.count({
+                  where: { tenantId: tenant, fileId: id },
+                }),
+              ]).then(([documents, leaves]) => documents + leaves),
         )
         .catch(() => 1);
       if (!referenced) await unlink(target);

@@ -1,8 +1,8 @@
 # HUMORA HRMS Backend
 
-Standalone NestJS modular-monolith API. This phase provides infrastructure
-connectivity and health checks only; it does not define business or
-authentication models.
+Standalone NestJS modular-monolith API. The prototype includes tenant-bound
+authentication and tenant-scoped access administration; HR business modules
+and platform-level administration remain out of scope.
 
 ## Requirements
 
@@ -25,6 +25,7 @@ pnpm exec prisma migrate deploy
 pnpm db:migrate:test
 pnpm test:rls
 pnpm test:e2e
+pnpm tenant:provision
 pnpm start:dev
 ```
 
@@ -61,7 +62,9 @@ isolated `humora_test` database and require the current migrations to be
 deployed there first with `pnpm db:migrate:test`.
 `pnpm test:rls` exercises the migration-defined tenant boundaries, scoped
 authorization functions, invitation/session binding, and append-only audit
-access against synthetic fixtures in `humora_test`.
+access against synthetic fixtures in `humora_test`. The e2e suite also sends
+test OTP messages through Mailpit and verifies active-member and invitation
+session binding.
 
 The API listens on <http://localhost:4000>. Swagger is available at
 <http://localhost:4000/api/v1/docs> outside production.
@@ -87,13 +90,19 @@ Environment variables in `.env`:
 - `DATABASE_URL` (bootstrap administrator URL; not used by the running API)
 - `REDIS_PORT`
 - `REDIS_URL`
+- `SMTP_HOST`
+- `SMTP_PORT`
+- `MAILPIT_WEB_PORT`
+- `SMTP_FROM`
 
 Compose binds PostgreSQL and Redis to localhost only. Override the host ports
 in `.env` if those defaults are already in use, and update the corresponding
 ports in `DATABASE_URL` and `REDIS_URL`. Application runtime configuration is
 generated separately and contains `DATABASE_URL`, `AUTH_DATABASE_URL`,
 `REDIS_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `PORT`, `NODE_ENV`, and
-`CORS_ORIGINS`; do not copy the administrator credentials into that file.
+`CORS_ORIGINS`, `SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM`; do not copy the
+administrator credentials into that file. Mailpit's inbox is available at
+<http://localhost:8025>.
 
 ## Health endpoints
 
@@ -124,7 +133,14 @@ with tenant row-level security and constrained invitation acceptance. M03 adds
 the system and tenant permission catalogues, roles and assignments, scoped
 permission checks, and protected built-in tenant roles. M04 adds tenant and
 system audit events; tenant events are tenant-scoped, metadata is bounded, and
-runtime roles can read and insert but cannot update or delete audit rows.
+runtime roles can read and insert but cannot update or delete audit rows. M05
+adds a narrowly scoped security-definer function for tenant-bound OTP lookup;
+the authentication role does not receive direct access to membership or
+invitation tables. M06 adds a restricted session-validity function that
+invalidates sessions when a tenant or membership becomes inactive or the
+membership authentication version changes. M07 adds tenant-scoped branches and
+branch assignments plus four built-in roles. M08 provisions those roles when a
+tenant is created manually.
 
 The migration SQL is stored under `prisma/migrations`; custom SQL for roles,
 row-level security, functions, grants, and constraints is reviewed alongside
@@ -133,15 +149,55 @@ the Prisma-generated DDL. For later schema changes, use
 and complete the SQL, then apply it with `pnpm exec prisma migrate deploy`.
 Never use `prisma db push` or `prisma migrate reset` for this project.
 
-## Authentication compatibility (Phase 3.1)
+## Authentication (Phase 3)
 
 Better Auth `1.7.30` and its matching Prisma adapter are installed. The
-reusable factory in `src/auth/better-auth.factory.ts` is intentionally not
-registered in `AppModule` or mounted as an HTTP handler. No authentication
-routes are active, and password authentication is explicitly disabled.
-`.env.runtime` contains locally generated auth settings. Prisma defines the
-native `User`, `Session`, `Account`, and `Verification` models, tenant-bound
-memberships and invitations, and session bindings to tenant, membership, and
-user. The email OTP plugin can reuse `Verification`. Do not expose the
-Better Auth factory until OTP, invitation, membership, and authorization
-request flows are implemented and verified.
+authentication module uses the separate `humora_auth_runtime` database role
+and sends email OTPs through the local Mailpit SMTP service. Password
+authentication and implicit user sign-up are disabled. The public auth handler
+only exposes OTP request, OTP sign-in, session lookup, and sign-out routes;
+other Better Auth plugin endpoints return 404.
+
+Sign-in identifies the tenant before OTP delivery using the
+`x-humora-tenant` header. The verification request must also include
+`tenantSlug` in its body. Accepting an invitation additionally requires the
+one-time raw invitation token in the `x-humora-invitation` header during OTP
+delivery and as `invitationToken` during verification. The database stores
+only the SHA-256 token hash. OTPs expire after five minutes, are stored hashed,
+and are limited to three attempts.
+
+Sessions are bound to one tenant membership, expire after 30 minutes of
+inactivity, and are capped at a 12-hour absolute lifetime. Session creation
+fails closed if the tenant or membership cannot be resolved. Tenant membership
+and invitation eligibility is checked by a restricted security-definer
+function; the auth runtime role cannot directly read tenant membership or
+invitation tables. Protected tenant APIs use the session and permission
+guards, and tenant-scoped database operations must use
+`DatabaseService.withTenant()` so PostgreSQL row-level security receives a
+transaction-local tenant context. Authentication routes remain limited to the
+four endpoints listed above.
+
+## Tenant administration
+
+There is no platform tenant or system-scoped administrator in this prototype.
+Provision tenants explicitly using `pnpm tenant:provision` after migrations
+are current. The operator supplies a tenant, initial branch, and initial
+Tenant Admin email; the Tenant Admin can then sign in with email OTP. This
+operator command uses `MIGRATION_DATABASE_URL`; it is not an API endpoint.
+
+Tenant APIs are under `/api/v1/tenant-admin` and require the tenant session
+cookie plus the relevant tenant permission. They provide member invitations
+and resend/revoke, member listing and activation/suspension/revocation, branch
+listing/creation and member branch assignments, and built-in/custom role and
+permission management. Manager member and branch lists are filtered to the
+manager's active branch assignments. Custom role permissions cannot exceed
+the caller's own permissions. Suspending or revoking a membership increments
+its auth version and deletes its sessions; the last active Tenant Admin cannot
+be deactivated.
+
+Built-in roles are Tenant Admin, HR Admin, Manager, and Employee. Built-in role
+permissions are migration-managed; create a custom role to configure a
+different permission set. Invitation links expire after seven days and are
+one-time; accepting one still requires email OTP. Session cookies are
+HttpOnly and SameSite=Lax; production requires HTTPS for the authentication
+URL and all CORS origins.

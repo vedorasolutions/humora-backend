@@ -1,0 +1,745 @@
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+import { Pool } from 'pg';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import {
+  Controller,
+  Get,
+  INestApplication,
+  Module,
+  Req,
+  UnauthorizedException,
+  ValidationPipe,
+  UseGuards,
+} from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { AppModule } from '../src/app.module.js';
+import type { AuthenticatedRequest } from '../src/auth/auth-context.js';
+import { AuthGuard } from '../src/auth/auth.guard.js';
+import { AuthModule } from '../src/auth/auth.module.js';
+import { AuthService } from '../src/auth/auth.service.js';
+import { registerAuthHandler } from '../src/auth/auth-handler.js';
+import { PermissionGuard } from '../src/auth/permission.guard.js';
+import { RequireTenantPermission } from '../src/auth/permission.decorator.js';
+import { DatabaseService } from '../src/database/database.service.js';
+
+const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
+const migrationEnvironment = dotenv.parse(
+  await readFile(join(backendDirectory, '.env.migrate')),
+);
+if (!migrationEnvironment.MIGRATION_DATABASE_URL) {
+  throw new Error('MIGRATION_DATABASE_URL is required for end-to-end tests.');
+}
+const migrationUrl = new URL(migrationEnvironment.MIGRATION_DATABASE_URL);
+migrationUrl.pathname = '/humora_test';
+
+const inviterId = `auth_inviter_${randomUUID()}`;
+const activeUserId = `auth_active_${randomUUID()}`;
+const invitedUserId = `auth_invited_${randomUUID()}`;
+const managerUserId = `auth_manager_${randomUUID()}`;
+const activeTenantId = randomUUID();
+const invitedTenantId = randomUUID();
+const activeMembershipId = `auth_membership_${randomUUID()}`;
+const invitedMembershipId = `auth_membership_${randomUUID()}`;
+const managerMembershipId = `auth_membership_${randomUUID()}`;
+const activeRoleId = `auth_role_${randomUUID()}`;
+const activeBranchId = randomUUID();
+const managerBranchId = randomUUID();
+const invitedBranchId = randomUUID();
+const activeEmail = `auth-${randomUUID()}@example.invalid`;
+const invitedEmail = `auth-${randomUUID()}@example.invalid`;
+const managerEmail = `auth-${randomUUID()}@example.invalid`;
+const issuedEmail = `auth-${randomUUID()}@example.invalid`;
+const activeTenantSlug = `auth-${randomUUID().slice(0, 8)}`;
+const invitedTenantSlug = `auth-${randomUUID().slice(0, 8)}`;
+const invitationToken = randomBytes(32).toString('base64url');
+const invitationTokenHash = createHash('sha256')
+  .update(invitationToken)
+  .digest('hex');
+let app: INestApplication<App> | undefined;
+let migrationPool: Pool | undefined;
+
+@Controller('auth-test')
+@UseGuards(AuthGuard, PermissionGuard)
+class AuthTestController {
+  constructor(private readonly database: DatabaseService) {}
+
+  @Get('members')
+  @RequireTenantPermission('tenant.members.read')
+  getMembers(@Req() request: AuthenticatedRequest) {
+    return { tenantId: request.authContext?.tenantId ?? null };
+  }
+
+  @Get('tenant-settings')
+  @RequireTenantPermission('tenant.settings.read')
+  getTenantSettings(@Req() request: AuthenticatedRequest) {
+    const tenantId = request.authContext?.tenantId;
+    if (!tenantId) {
+      throw new UnauthorizedException();
+    }
+    return this.database.withTenant(tenantId, (transaction) =>
+      transaction.tenantSetting.findMany({
+        select: { key: true, value: true },
+      }),
+    );
+  }
+
+  @Get('settings')
+  @RequireTenantPermission('tenant.settings.update')
+  getSettings() {
+    return { status: 'ok' };
+  }
+}
+
+@Module({
+  imports: [AuthModule],
+  controllers: [AuthTestController],
+})
+class AuthTestModule {}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+async function seedFixtures(): Promise<void> {
+  if (!migrationPool) {
+    throw new Error('The migration pool has not been initialized.');
+  }
+  await migrationPool.query('BEGIN');
+  try {
+    for (const [id, email, name] of [
+      [
+        inviterId,
+        `inviter-${randomUUID()}@example.invalid`,
+        'Auth test inviter',
+      ],
+      [activeUserId, activeEmail, 'Auth test active user'],
+      [invitedUserId, invitedEmail, 'Auth test invited user'],
+      [managerUserId, managerEmail, 'Auth test manager'],
+    ]) {
+      await migrationPool.query(
+        `INSERT INTO public.users
+           (id, name, email, email_verified, created_at, updated_at)
+         VALUES ($1, $2, $3, false, statement_timestamp(), statement_timestamp())`,
+        [id, name, email],
+      );
+    }
+
+    await migrationPool.query(
+      `INSERT INTO public.tenants
+         (id, slug, name, status, created_at, updated_at)
+       VALUES
+         ($1, $2, 'Auth active fixture', 'ACTIVE', statement_timestamp(), statement_timestamp()),
+         ($3, $4, 'Auth invitation fixture', 'ACTIVE', statement_timestamp(), statement_timestamp())`,
+      [activeTenantId, activeTenantSlug, invitedTenantId, invitedTenantSlug],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.branches
+         (id, tenant_id, code, name, status, created_at, updated_at)
+       VALUES
+         ($1, $2, 'ACTIVE', 'Active fixture branch', 'ACTIVE', statement_timestamp(), statement_timestamp()),
+         ($3, $2, 'MANAGER', 'Manager fixture branch', 'ACTIVE', statement_timestamp(), statement_timestamp()),
+         ($4, $5, 'INVITED', 'Invitation fixture branch', 'ACTIVE', statement_timestamp(), statement_timestamp())`,
+      [
+        activeBranchId,
+        activeTenantId,
+        managerBranchId,
+        invitedBranchId,
+        invitedTenantId,
+      ],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.tenant_memberships
+         (id, tenant_id, user_id, status, auth_version, created_at, updated_at)
+       VALUES
+         ($1, $2, $3, 'ACTIVE', 4, statement_timestamp(), statement_timestamp()),
+         ($4, $5, $6, 'INVITED', 1, statement_timestamp(), statement_timestamp()),
+         ($7, $2, $8, 'ACTIVE', 1, statement_timestamp(), statement_timestamp())`,
+      [
+        activeMembershipId,
+        activeTenantId,
+        activeUserId,
+        invitedMembershipId,
+        invitedTenantId,
+        invitedUserId,
+        managerMembershipId,
+        managerUserId,
+      ],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.tenant_invitations
+         (id, tenant_id, membership_id, email, token_hash, status,
+          invited_by_user_id, expires_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, 'PENDING', $6,
+               statement_timestamp() + interval '1 hour',
+               statement_timestamp(), statement_timestamp())`,
+      [
+        `auth_invitation_${randomUUID()}`,
+        invitedTenantId,
+        invitedMembershipId,
+        invitedEmail,
+        invitationTokenHash,
+        inviterId,
+      ],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.tenant_roles
+         (id, tenant_id, code, name, is_system, created_at, updated_at)
+       VALUES ($1, $2, 'AUTH_E2E', 'Auth e2e role', false,
+               statement_timestamp(), statement_timestamp())`,
+      [activeRoleId, activeTenantId],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.tenant_role_permissions
+         (tenant_id, role_id, permission_code, permission_scope, created_at)
+       SELECT $1, $2, permission, 'TENANT', statement_timestamp()
+       FROM unnest($3::text[]) AS permission`,
+      [
+        activeTenantId,
+        activeRoleId,
+        [
+          'tenant.members.read',
+          'tenant.members.read_all',
+          'tenant.members.invite',
+          'tenant.members.update',
+          'tenant.members.revoke',
+          'tenant.settings.read',
+          'tenant.roles.read',
+          'tenant.roles.manage',
+          'tenant.branches.read',
+          'tenant.branches.manage',
+        ],
+      ],
+    );
+    const managerRole = await migrationPool.query<{ id: string }>(
+      `SELECT id FROM public.tenant_roles
+       WHERE tenant_id = $1 AND code = 'MANAGER'`,
+      [activeTenantId],
+    );
+    const managerRoleId: string | undefined = managerRole.rows[0]?.id;
+    if (!managerRoleId) {
+      throw new Error('The default Manager role was not provisioned.');
+    }
+    await migrationPool.query(
+      `INSERT INTO public.tenant_settings
+         (tenant_id, key, value, created_at, updated_at)
+       VALUES
+         ($1, 'auth-e2e', '{"scope":"active"}'::jsonb, statement_timestamp(), statement_timestamp()),
+         ($2, 'auth-e2e', '{"scope":"invited"}'::jsonb, statement_timestamp(), statement_timestamp())`,
+      [activeTenantId, invitedTenantId],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.tenant_membership_roles
+         (tenant_id, membership_id, role_id, assigned_by_user_id, assigned_at)
+       VALUES ($1, $2, $3, $4, statement_timestamp())`,
+      [activeTenantId, activeMembershipId, activeRoleId, activeUserId],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.tenant_membership_roles
+         (tenant_id, membership_id, role_id, assigned_by_user_id, assigned_at)
+       VALUES ($1, $2, $3, $4, statement_timestamp())`,
+      [activeTenantId, managerMembershipId, managerRoleId, managerUserId],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.tenant_membership_branches
+         (tenant_id, membership_id, branch_id, assigned_by_user_id, assigned_at)
+       VALUES
+         ($1, $2, $3, $4, statement_timestamp()),
+         ($1, $5, $6, $7, statement_timestamp()),
+         ($8, $9, $10, $4, statement_timestamp())`,
+      [
+        activeTenantId,
+        activeMembershipId,
+        activeBranchId,
+        activeUserId,
+        managerMembershipId,
+        managerBranchId,
+        managerUserId,
+        invitedTenantId,
+        invitedMembershipId,
+        invitedBranchId,
+      ],
+    );
+    await migrationPool.query('COMMIT');
+  } catch (error) {
+    await migrationPool.query('ROLLBACK');
+    throw error;
+  }
+}
+
+async function mailpitMessages(): Promise<Array<{ id: string; to: string }>> {
+  const response = await fetch(
+    'http://localhost:8025/api/v1/messages?limit=50',
+  );
+  if (!response.ok) {
+    throw new Error('Unable to retrieve test mail from Mailpit.');
+  }
+  const payload: unknown = await response.json();
+  if (!isRecord(payload) || !Array.isArray(payload.messages)) {
+    throw new Error('Mailpit returned an invalid message list.');
+  }
+  return payload.messages.flatMap((message) => {
+    if (!isRecord(message) || typeof message.ID !== 'string') {
+      return [];
+    }
+    return [{ id: message.ID, to: JSON.stringify(message.To ?? '') }];
+  });
+}
+
+async function readOtp(email: string): Promise<string> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const messages = await mailpitMessages();
+    const messagesForRecipient = messages.filter((candidate) =>
+      candidate.to.toLowerCase().includes(email.toLowerCase()),
+    );
+    for (const message of messagesForRecipient) {
+      const response = await fetch(
+        `http://localhost:8025/api/v1/message/${encodeURIComponent(message.id)}`,
+      );
+      if (!response.ok) {
+        throw new Error('Unable to retrieve the test OTP message.');
+      }
+      const payload: unknown = await response.json();
+      const text = JSON.stringify(payload);
+      const code = text.match(/HUMORA sign-in code is (\d{6})/i)?.[1];
+      if (code) {
+        return code;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('Timed out waiting for the test OTP email.');
+}
+
+async function readInvitationToken(email: string): Promise<string> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const messages = await mailpitMessages();
+    for (const message of messages.filter((candidate) =>
+      candidate.to.toLowerCase().includes(email.toLowerCase()),
+    )) {
+      const response = await fetch(
+        `http://localhost:8025/api/v1/message/${encodeURIComponent(message.id)}`,
+      );
+      if (!response.ok) {
+        throw new Error('Unable to retrieve the test invitation message.');
+      }
+      const payload: unknown = await response.json();
+      const token = JSON.stringify(payload).match(
+        /#invitationToken=([A-Za-z0-9_-]+)/,
+      )?.[1];
+      if (token) {
+        return token;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('Timed out waiting for the test invitation email.');
+}
+
+async function removeMailpitMessages(emails: string[]): Promise<void> {
+  const messages = await mailpitMessages();
+  for (const message of messages) {
+    if (emails.some((email) => message.to.toLowerCase().includes(email))) {
+      await fetch(
+        `http://localhost:8025/api/v1/message/${encodeURIComponent(message.id)}`,
+        { method: 'DELETE' },
+      );
+    }
+  }
+}
+
+async function requestOtp(
+  email: string,
+  tenantSlug: string,
+  token?: string,
+): Promise<void> {
+  if (!app) {
+    throw new Error('The test application has not been initialized.');
+  }
+  const otpRequest = request(app.getHttpServer())
+    .post('/api/v1/auth/email-otp/send-verification-otp')
+    .set('Origin', 'http://localhost:3000')
+    .set('x-humora-tenant', tenantSlug);
+  if (token) {
+    otpRequest.set('x-humora-invitation', token);
+  }
+  await otpRequest.send({ email, type: 'sign-in' }).expect(200, {
+    success: true,
+  });
+}
+
+async function signIn(
+  email: string,
+  otp: string,
+  tenantSlug: string,
+  token?: string,
+) {
+  if (!app) {
+    throw new Error('The test application has not been initialized.');
+  }
+  const payload: Record<string, string> = { email, otp, tenantSlug };
+  if (token) {
+    payload.invitationToken = token;
+  }
+  return request(app.getHttpServer())
+    .post('/api/v1/auth/sign-in/email-otp')
+    .set('Origin', 'http://localhost:3000')
+    .send(payload)
+    .expect(200);
+}
+
+function sessionCookieHeader(response: {
+  headers: Record<string, unknown>;
+}): string {
+  const cookies = response.headers['set-cookie'];
+  if (
+    !Array.isArray(cookies) ||
+    !cookies.every((cookie) => typeof cookie === 'string')
+  ) {
+    throw new Error('Better Auth did not set a session cookie.');
+  }
+  return cookies.map((cookie) => cookie.split(';', 1)[0]).join('; ');
+}
+
+beforeAll(async () => {
+  migrationPool = new Pool({
+    connectionString: migrationUrl.toString(),
+    max: 1,
+    connectionTimeoutMillis: 5_000,
+    application_name: 'humora-auth-e2e-fixtures',
+  });
+  const moduleFixture: TestingModule = await Test.createTestingModule({
+    imports: [AppModule, AuthTestModule],
+  }).compile();
+  app = moduleFixture.createNestApplication({ bodyParser: false });
+  app.setGlobalPrefix('api/v1');
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: false },
+    }),
+  );
+  registerAuthHandler(app, app.get(AuthService).auth);
+  await app.init();
+  await seedFixtures();
+});
+
+afterAll(async () => {
+  if (app) {
+    await app.close();
+  }
+  if (migrationPool) {
+    await migrationPool.query('BEGIN');
+    try {
+      const users = await migrationPool.query<{ id: string }>(
+        'SELECT id FROM public.users WHERE id = $1 OR email = ANY($2::citext[])',
+        [inviterId, [activeEmail, invitedEmail, managerEmail, issuedEmail]],
+      );
+      const userIds = users.rows.map((row) => row.id);
+      await migrationPool.query(
+        'DELETE FROM public.sessions WHERE user_id = ANY($1::text[])',
+        [userIds],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.verifications WHERE identifier LIKE ANY($1::text[])',
+        [
+          [
+            `%${activeEmail}%`,
+            `%${invitedEmail}%`,
+            `%${managerEmail}%`,
+            `%${issuedEmail}%`,
+          ],
+        ],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_invitations WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_audit_events WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_membership_branches WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_membership_roles WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_settings WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_role_permissions WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_memberships WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_roles WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.branches WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenant_profiles WHERE tenant_id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.tenants WHERE id = ANY($1::uuid[])',
+        [[activeTenantId, invitedTenantId]],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.users WHERE id = ANY($1::text[])',
+        [userIds],
+      );
+      await migrationPool.query('COMMIT');
+    } catch (error) {
+      await migrationPool.query('ROLLBACK');
+      throw error;
+    } finally {
+      await migrationPool.end();
+    }
+  }
+  await removeMailpitMessages([
+    activeEmail,
+    invitedEmail,
+    managerEmail,
+    issuedEmail,
+  ]);
+});
+
+describe('Tenant-bound Better Auth OTP', () => {
+  it('binds a sign-in session to the selected active membership', async () => {
+    await requestOtp(activeEmail, activeTenantSlug);
+    const otp = await readOtp(activeEmail);
+    const response = await signIn(activeEmail, otp, activeTenantSlug);
+    expect(response.body.user.email).toBe(activeEmail);
+
+    const cookies = response.headers['set-cookie'];
+    if (!Array.isArray(cookies)) {
+      throw new Error('Better Auth did not set a session cookie.');
+    }
+    const cookieHeader = cookies
+      .map((cookie) => cookie.split(';', 1)[0])
+      .join('; ');
+    const sessionResponse = await request(app!.getHttpServer())
+      .get('/api/v1/auth/get-session')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', cookieHeader)
+      .expect(200);
+    expect(sessionResponse.body.session.tenantId).toBe(activeTenantId);
+    expect(sessionResponse.body.session.membershipId).toBe(activeMembershipId);
+    expect(sessionResponse.body.session.authVersion).toBe(4);
+
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/members')
+      .set('Cookie', cookieHeader)
+      .expect(200, { tenantId: activeTenantId });
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/settings')
+      .set('Cookie', cookieHeader)
+      .expect(403);
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/tenant-settings')
+      .set('Cookie', cookieHeader)
+      .expect(200, [{ key: 'auth-e2e', value: { scope: 'active' } }]);
+
+    const rolesResponse = await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/roles')
+      .set('Cookie', cookieHeader)
+      .expect(200);
+    expect(
+      rolesResponse.body.map((role: { code: string }) => role.code),
+    ).toEqual(
+      expect.arrayContaining([
+        'TENANT_ADMIN',
+        'HR_ADMIN',
+        'MANAGER',
+        'EMPLOYEE',
+      ]),
+    );
+    const adminBranches = await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/branches')
+      .set('Cookie', cookieHeader)
+      .expect(200);
+    expect(
+      adminBranches.body.map((branch: { id: string }) => branch.id),
+    ).toEqual(expect.arrayContaining([activeBranchId, managerBranchId]));
+
+    await requestOtp(managerEmail, activeTenantSlug);
+    const managerOtp = await readOtp(managerEmail);
+    const managerSignIn = await signIn(
+      managerEmail,
+      managerOtp,
+      activeTenantSlug,
+    );
+    const managerCookie = sessionCookieHeader(managerSignIn);
+    const managerBranches = await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/branches')
+      .set('Cookie', managerCookie)
+      .expect(200);
+    expect(
+      managerBranches.body.map((branch: { id: string }) => branch.id),
+    ).toEqual([managerBranchId]);
+    const managerMembers = await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/members')
+      .set('Cookie', managerCookie)
+      .expect(200);
+    expect(
+      managerMembers.body.map((member: { id: string }) => member.id),
+    ).toEqual([managerMembershipId]);
+    await request(app!.getHttpServer())
+      .post('/api/v1/tenant-admin/roles')
+      .set('Cookie', managerCookie)
+      .send({
+        code: 'MANAGER_ESCALATION',
+        name: 'Manager escalation',
+        permissionCodes: ['tenant.members.read'],
+      })
+      .expect(403);
+
+    const stored = await migrationPool!.query(
+      `SELECT tenant_id, membership_id, auth_version,
+              expires_at <= absolute_expires_at AS bounded
+       FROM public.sessions WHERE user_id = $1`,
+      [activeUserId],
+    );
+    expect(stored.rows).toEqual([
+      {
+        tenant_id: activeTenantId,
+        membership_id: activeMembershipId,
+        auth_version: 4,
+        bounded: true,
+      },
+    ]);
+    await migrationPool!.query(
+      'UPDATE public.tenant_memberships SET auth_version = auth_version + 1 WHERE id = $1',
+      [activeMembershipId],
+    );
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/members')
+      .set('Cookie', cookieHeader)
+      .expect(401);
+  });
+
+  it('accepts a pending invitation only after email OTP verification', async () => {
+    await requestOtp(invitedEmail, invitedTenantSlug, invitationToken);
+    const otp = await readOtp(invitedEmail);
+    const response = await signIn(
+      invitedEmail,
+      otp,
+      invitedTenantSlug,
+      invitationToken,
+    );
+    expect(response.body.user.email).toBe(invitedEmail);
+
+    const membership = await migrationPool!.query(
+      `SELECT membership.status, membership.auth_version, invitation.status AS invitation_status
+       FROM public.tenant_memberships AS membership
+       JOIN public.tenant_invitations AS invitation
+         ON invitation.tenant_id = membership.tenant_id
+        AND invitation.membership_id = membership.id
+       WHERE membership.id = $1`,
+      [invitedMembershipId],
+    );
+    expect(membership.rows).toEqual([
+      {
+        status: 'ACTIVE',
+        auth_version: 2,
+        invitation_status: 'ACCEPTED',
+      },
+    ]);
+  });
+
+  it('issues tenant invitations, configures roles, and revokes suspended sessions', async () => {
+    await requestOtp(activeEmail, activeTenantSlug);
+    const adminOtp = await readOtp(activeEmail);
+    const adminSignIn = await signIn(activeEmail, adminOtp, activeTenantSlug);
+    const adminCookie = sessionCookieHeader(adminSignIn);
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/tenant-admin/roles')
+      .set('Cookie', adminCookie)
+      .send({
+        code: 'E2E_BRANCH_READER',
+        name: 'Branch reader',
+        permissionCodes: ['tenant.members.read'],
+      })
+      .expect(201);
+    await request(app!.getHttpServer())
+      .post('/api/v1/tenant-admin/roles')
+      .set('Cookie', adminCookie)
+      .send({
+        code: 'E2E_SYSTEM_ESCALATION',
+        name: 'System escalation',
+        permissionCodes: ['system.tenants.read'],
+      })
+      .expect(403);
+
+    const invitationResponse = await request(app!.getHttpServer())
+      .post('/api/v1/tenant-admin/invitations')
+      .set('Cookie', adminCookie)
+      .send({
+        email: issuedEmail,
+        name: 'Issued invitation user',
+        branchIds: [activeBranchId],
+      })
+      .expect(201);
+    const invitationToken = await readInvitationToken(issuedEmail);
+    await requestOtp(issuedEmail, activeTenantSlug, invitationToken);
+    const issuedOtp = await readOtp(issuedEmail);
+    const issuedSignIn = await signIn(
+      issuedEmail,
+      issuedOtp,
+      activeTenantSlug,
+      invitationToken,
+    );
+    const issuedCookie = sessionCookieHeader(issuedSignIn);
+    const setCookies = issuedSignIn.headers['set-cookie'];
+    if (!Array.isArray(setCookies)) {
+      throw new Error('Better Auth did not set a session cookie.');
+    }
+    expect(setCookies.some((cookie) => /httponly/i.test(cookie))).toBe(true);
+    expect(setCookies.some((cookie) => /samesite=lax/i.test(cookie))).toBe(
+      true,
+    );
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/tenant-settings')
+      .set('Cookie', issuedCookie)
+      .expect(200, [{ key: 'auth-e2e', value: { scope: 'active' } }]);
+
+    await request(app!.getHttpServer())
+      .patch(
+        `/api/v1/tenant-admin/members/${invitationResponse.body.membershipId}/status`,
+      )
+      .set('Cookie', adminCookie)
+      .send({ status: 'SUSPENDED' })
+      .expect(200, {
+        id: invitationResponse.body.membershipId,
+        status: 'SUSPENDED',
+      });
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/tenant-settings')
+      .set('Cookie', issuedCookie)
+      .expect(401);
+
+    const revokedSessionCount = await migrationPool!.query(
+      'SELECT count(*)::int AS count FROM public.sessions WHERE membership_id = $1',
+      [invitationResponse.body.membershipId],
+    );
+    expect(revokedSessionCount.rows[0].count).toBe(0);
+  });
+});

@@ -45,6 +45,7 @@ const authPool = new Pool({
 });
 
 const tenantIds = [randomUUID(), randomUUID()];
+const branchIds = [randomUUID(), randomUUID()];
 const userIds = [`rls_${randomUUID()}`, `rls_${randomUUID()}`];
 const membershipIds = [
   `membership_${randomUUID()}`,
@@ -84,6 +85,13 @@ async function seedFixtures() {
            (tenant_id, display_name, locale, time_zone, created_at, updated_at)
          VALUES ($1, $2, 'en', 'UTC', statement_timestamp(), statement_timestamp())`,
         [tenantIds[index], `RLS fixture ${index + 1}`],
+      );
+      await client.query(
+        `INSERT INTO public.branches
+           (id, tenant_id, code, name, status, created_at, updated_at)
+         VALUES ($1, $2, 'HQ', $3, 'ACTIVE',
+                 statement_timestamp(), statement_timestamp())`,
+        [branchIds[index], tenantIds[index], `RLS fixture branch ${index + 1}`],
       );
       await client.query(
         `INSERT INTO public.tenant_settings
@@ -130,6 +138,17 @@ async function seedFixtures() {
         ],
       );
       await client.query(
+        `INSERT INTO public.tenant_membership_branches
+           (tenant_id, membership_id, branch_id, assigned_by_user_id, assigned_at)
+         VALUES ($1, $2, $3, $4, statement_timestamp())`,
+        [
+          tenantIds[index],
+          membershipIds[index],
+          branchIds[index],
+          userIds[index],
+        ],
+      );
+      await client.query(
         `INSERT INTO public.tenant_invitations
            (id, tenant_id, membership_id, email, token_hash, status,
             invited_by_user_id, expires_at, created_at, updated_at)
@@ -160,6 +179,25 @@ async function seedFixtures() {
         ],
       );
     }
+    const defaultRoles = await client.query(
+      `SELECT tenant_id, array_agg(code ORDER BY code) AS codes
+       FROM public.tenant_roles
+       WHERE tenant_id = ANY($1::uuid[])
+       GROUP BY tenant_id
+       ORDER BY tenant_id`,
+      [tenantIds],
+    );
+    assert.deepEqual(
+      defaultRoles.rows,
+      tenantIds
+        .slice()
+        .sort()
+        .map((tenantId) => ({
+          tenant_id: tenantId,
+          codes: ['EMPLOYEE', 'HR_ADMIN', 'MANAGER', 'RLS_FIXTURE', 'TENANT_ADMIN'],
+        })),
+      'New tenants must receive four built-in roles and remain tenant-scoped',
+    );
     await client.query(
       `INSERT INTO public.system_administrators
          (user_id, status, auth_version, created_at, updated_at)
@@ -201,20 +239,22 @@ async function verifyRuntimeIsolation() {
       'tenants',
       'tenant_profiles',
       'tenant_settings',
+      'branches',
       'tenant_memberships',
       'tenant_invitations',
       'tenant_roles',
       'tenant_role_permissions',
       'tenant_membership_roles',
+      'tenant_membership_branches',
       'tenant_audit_events',
     ]) {
       const tenantColumn = table === 'tenants' ? 'id' : 'tenant_id';
       const { rows } = await client.query(
         `SELECT ${tenantColumn} FROM public.${table}`,
       );
-      assert.deepEqual(
-        rows.map((row) => row[tenantColumn]),
-        [tenantIds[0]],
+      assert.ok(rows.length > 0, `${table} must contain fixture rows`);
+      assert.ok(
+        rows.every((row) => row[tenantColumn] === tenantIds[0]),
         `${table} must return only the selected tenant's rows`,
       );
     }
@@ -289,6 +329,10 @@ async function verifyAuthenticationBoundary() {
     authPool.query('SELECT * FROM public.tenant_memberships'),
     (error) => error.code === '42501',
   );
+  await assert.rejects(
+    authPool.query('SELECT * FROM public.tenant_invitations'),
+    (error) => error.code === '42501',
+  );
   const systemAuditEvents = await authPool.query(
     'SELECT action FROM public.system_audit_events',
   );
@@ -315,6 +359,27 @@ async function verifyAuthenticationBoundary() {
     },
   ]);
 
+  stage = 'tenant-bound OTP lookup';
+  const invitedLoginContext = await authPool.query(
+    `SELECT user_id, tenant_id, membership_id, auth_version
+     FROM humora_app.resolve_auth_login_context($1::citext, $2::citext, $3)`,
+    [`rls-${tenantIds[1]}`, emails[1], invitationHashes[1]],
+  );
+  assert.deepEqual(invitedLoginContext.rows, [
+    {
+      user_id: userIds[1],
+      tenant_id: tenantIds[1],
+      membership_id: membershipIds[1],
+      auth_version: 1,
+    },
+  ]);
+  const unboundInvitationLookup = await authPool.query(
+    `SELECT user_id
+     FROM humora_app.resolve_auth_login_context($1::citext, $2::citext, NULL)`,
+    [`rls-${tenantIds[1]}`, emails[1]],
+  );
+  assert.deepEqual(unboundInvitationLookup.rows, []);
+
   stage = 'security-definer invitation acceptance';
   const accepted = await authPool.query(
     `SELECT tenant_id, membership_id, user_id, auth_version
@@ -326,6 +391,19 @@ async function verifyAuthenticationBoundary() {
       tenant_id: tenantIds[0],
       membership_id: membershipIds[0],
       user_id: userIds[0],
+      auth_version: 2,
+    },
+  ]);
+  const activeLoginContext = await authPool.query(
+    `SELECT user_id, tenant_id, membership_id, auth_version
+     FROM humora_app.resolve_auth_login_context($1::citext, $2::citext, NULL)`,
+    [`rls-${tenantIds[0]}`, emails[0]],
+  );
+  assert.deepEqual(activeLoginContext.rows, [
+    {
+      user_id: userIds[0],
+      tenant_id: tenantIds[0],
+      membership_id: membershipIds[0],
       auth_version: 2,
     },
   ]);
@@ -355,6 +433,18 @@ async function verifyAuthenticationBoundary() {
     [userIds[1], 'system.tenants.read'],
   );
   assert.equal(deniedSystemPermission.rows[0].allowed, false);
+
+  stage = 'bound session lifecycle';
+  const validSession = await authPool.query(
+    `SELECT humora_app.is_auth_session_valid($1::uuid, $2, $3, 2) AS valid`,
+    [tenantIds[0], membershipIds[0], userIds[0]],
+  );
+  assert.equal(validSession.rows[0].valid, true);
+  const staleSession = await authPool.query(
+    `SELECT humora_app.is_auth_session_valid($1::uuid, $2, $3, 1) AS valid`,
+    [tenantIds[0], membershipIds[0], userIds[0]],
+  );
+  assert.equal(staleSession.rows[0].valid, false);
 
   stage = 'composite session membership constraint';
   await assert.rejects(
@@ -409,6 +499,10 @@ async function cleanFixtures() {
       [tenantIds],
     );
     await migrationPool.query(
+      'DELETE FROM public.tenant_membership_branches WHERE tenant_id = ANY($1::uuid[])',
+      [tenantIds],
+    );
+    await migrationPool.query(
       'DELETE FROM public.tenant_role_permissions WHERE tenant_id = ANY($1::uuid[])',
       [tenantIds],
     );
@@ -422,6 +516,10 @@ async function cleanFixtures() {
     );
     await migrationPool.query(
       'DELETE FROM public.tenant_profiles WHERE tenant_id = ANY($1::uuid[])',
+      [tenantIds],
+    );
+    await migrationPool.query(
+      'DELETE FROM public.branches WHERE tenant_id = ANY($1::uuid[])',
       [tenantIds],
     );
     await migrationPool.query(

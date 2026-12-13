@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,6 +103,16 @@ async function writeEnvironment(path, values) {
     .map(([key, value]) => `${key}=${value}`)
     .join('\n');
   await writeFile(path, `${body}\n`, { flag: 'wx', mode: 0o600 });
+}
+
+async function appendMissingEnvironment(path, existing, values) {
+  const missing = Object.entries(values).filter(([key]) => !existing[key]);
+  if (missing.length === 0) {
+    return;
+  }
+
+  const body = missing.map(([key, value]) => `${key}=${value}`).join('\n');
+  await appendFile(path, `\n${body}\n`, { mode: 0o600 });
 }
 
 async function bootstrap() {
@@ -253,36 +263,58 @@ async function bootstrap() {
     });
   }
 
+  const runtimeSettings = {
+    NODE_ENV: composeEnvironment.NODE_ENV ?? 'development',
+    PORT: composeEnvironment.PORT ?? '4000',
+    CORS_ORIGINS:
+      composeEnvironment.CORS_ORIGINS ??
+      'http://localhost:3000,http://127.0.0.1:3000',
+    DATABASE_URL: runtimeUrl,
+    AUTH_DATABASE_URL: authUrl,
+    REDIS_URL: composeEnvironment.REDIS_URL ?? 'redis://localhost:6379',
+    BETTER_AUTH_SECRET: randomBytes(32).toString('base64url'),
+    BETTER_AUTH_URL: 'http://localhost:4000',
+    SMTP_HOST: composeEnvironment.SMTP_HOST ?? 'localhost',
+    SMTP_PORT: composeEnvironment.SMTP_PORT ?? '1025',
+    SMTP_FROM:
+      composeEnvironment.SMTP_FROM ??
+      'HUMORA HRMS <no-reply@humora.local>',
+  };
   if (!existsSync(runtimeEnvironmentPath)) {
-    const runtimeSettings = {
-      NODE_ENV: composeEnvironment.NODE_ENV ?? 'development',
-      PORT: composeEnvironment.PORT ?? '4000',
-      CORS_ORIGINS:
-        composeEnvironment.CORS_ORIGINS ??
-        'http://localhost:3000,http://127.0.0.1:3000',
-      DATABASE_URL: runtimeUrl,
-      AUTH_DATABASE_URL: authUrl,
-      REDIS_URL: composeEnvironment.REDIS_URL ?? 'redis://localhost:6379',
-      BETTER_AUTH_SECRET: randomBytes(32).toString('base64url'),
-      BETTER_AUTH_URL: 'http://localhost:4000',
-    };
     await writeEnvironment(runtimeEnvironmentPath, runtimeSettings);
+  } else {
+    await appendMissingEnvironment(
+      runtimeEnvironmentPath,
+      existingRuntime,
+      runtimeSettings,
+    );
   }
 
+  const testRuntimeSettings = {
+    NODE_ENV: 'test',
+    PORT: composeEnvironment.PORT ?? '4000',
+    CORS_ORIGINS:
+      composeEnvironment.CORS_ORIGINS ??
+      'http://localhost:3000,http://127.0.0.1:3000',
+    DATABASE_URL: urlForDatabase(runtimeUrl, 'humora_test'),
+    AUTH_DATABASE_URL: urlForDatabase(authUrl, 'humora_test'),
+    REDIS_URL: composeEnvironment.REDIS_URL ?? 'redis://localhost:6379',
+    BETTER_AUTH_SECRET: randomBytes(32).toString('base64url'),
+    BETTER_AUTH_URL: 'http://localhost:4000',
+    SMTP_HOST: composeEnvironment.SMTP_HOST ?? 'localhost',
+    SMTP_PORT: composeEnvironment.SMTP_PORT ?? '1025',
+    SMTP_FROM:
+      composeEnvironment.SMTP_FROM ??
+      'HUMORA HRMS <no-reply@humora.local>',
+  };
   if (!existsSync(testRuntimeEnvironmentPath)) {
-    const testRuntimeSettings = {
-      NODE_ENV: 'test',
-      PORT: composeEnvironment.PORT ?? '4000',
-      CORS_ORIGINS:
-        composeEnvironment.CORS_ORIGINS ??
-        'http://localhost:3000,http://127.0.0.1:3000',
-      DATABASE_URL: urlForDatabase(runtimeUrl, 'humora_test'),
-      AUTH_DATABASE_URL: urlForDatabase(authUrl, 'humora_test'),
-      REDIS_URL: composeEnvironment.REDIS_URL ?? 'redis://localhost:6379',
-      BETTER_AUTH_SECRET: randomBytes(32).toString('base64url'),
-      BETTER_AUTH_URL: 'http://localhost:4000',
-    };
     await writeEnvironment(testRuntimeEnvironmentPath, testRuntimeSettings);
+  } else {
+    await appendMissingEnvironment(
+      testRuntimeEnvironmentPath,
+      existingTestRuntime,
+      testRuntimeSettings,
+    );
   }
 
   console.log(

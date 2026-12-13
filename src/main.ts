@@ -6,10 +6,15 @@ import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
+import { AuthService } from './auth/auth.service.js';
+import { registerAuthHandler } from './auth/auth-handler.js';
 import type { EnvironmentVariables } from './config/environment.validation.js';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, {
+    bufferLogs: true,
+    bodyParser: false,
+  });
   const config = app.get(ConfigService<EnvironmentVariables, true>);
   const logger = app.get(Logger);
 
@@ -34,6 +39,8 @@ async function bootstrap(): Promise<void> {
   );
   app.useGlobalFilters(new HttpExceptionFilter(logger));
   app.enableShutdownHooks();
+
+  registerAuthHandler(app, app.get(AuthService).auth);
 
   if (config.get('NODE_ENV', { infer: true }) !== 'production') {
     const document = SwaggerModule.createDocument(

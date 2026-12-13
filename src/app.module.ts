@@ -5,6 +5,8 @@ import { DatabaseModule } from './database/database.module.js';
 import { validateEnvironment } from './config/environment.validation.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { RedisModule } from './redis/redis.module.js';
+import { AuthModule } from './auth/auth.module.js';
+import { TenantAdminModule } from './modules/tenant-admin/tenant-admin.module.js';
 
 @Module({
   imports: [
@@ -39,6 +41,8 @@ import { RedisModule } from './redis/redis.module.js';
     }),
     DatabaseModule,
     RedisModule,
+    AuthModule,
+    TenantAdminModule,
     HealthModule,
   ],
 })

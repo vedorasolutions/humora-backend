@@ -1,7 +1,7 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { Pool } from 'pg';
 import type { EnvironmentVariables } from '../config/environment.validation.js';
 
@@ -23,6 +23,18 @@ export class DatabaseService extends PrismaClient implements OnModuleDestroy {
 
   async ping(): Promise<void> {
     await this.$queryRaw`SELECT 1`;
+  }
+
+  async withTenant<T>(
+    tenantId: string,
+    operation: (transaction: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return this.$transaction(async (transaction) => {
+      await transaction.$queryRaw`
+        SELECT set_config('humora.tenant_id', ${tenantId}, true)
+      `;
+      return operation(transaction);
+    });
   }
 
   async onModuleDestroy(): Promise<void> {

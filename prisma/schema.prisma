@@ -35,6 +35,13 @@ enum TenantInvitationStatus {
   @@map("tenant_invitation_status")
 }
 
+enum BranchStatus {
+  ACTIVE
+  INACTIVE
+
+  @@map("branch_status")
+}
+
 enum PermissionScope {
   SYSTEM
   TENANT
@@ -50,21 +57,22 @@ enum SystemAdministratorStatus {
 }
 
 model User {
-  id                   String                 @id @default(cuid()) @db.Text
-  name                 String                 @db.Text
-  email                String                 @unique @db.Citext
-  emailVerified        Boolean                @default(false) @map("email_verified")
-  image                String?                @db.Text
-  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
-  accounts             Account[]
-  sessions             Session[]
-  memberships          TenantMembership[]
-  invitations          TenantInvitation[]     @relation("InvitationInviter")
-  membershipRoleGrants TenantMembershipRole[] @relation("MembershipRoleAssigner")
-  systemAdministrator  SystemAdministrator?
-  systemRoleGrants     SystemRoleAssignment[] @relation("SystemRoleAssigner")
-  systemAuditEvents    SystemAuditEvent[]
+  id                     String                   @id @default(cuid()) @db.Text
+  name                   String                   @db.Text
+  email                  String                   @unique @db.Citext
+  emailVerified          Boolean                  @default(false) @map("email_verified")
+  image                  String?                  @db.Text
+  createdAt              DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  accounts               Account[]
+  sessions               Session[]
+  memberships            TenantMembership[]
+  invitations            TenantInvitation[]       @relation("InvitationInviter")
+  membershipRoleGrants   TenantMembershipRole[]   @relation("MembershipRoleAssigner")
+  systemAdministrator    SystemAdministrator?
+  systemRoleGrants       SystemRoleAssignment[]   @relation("SystemRoleAssigner")
+  systemAuditEvents      SystemAuditEvent[]
+  branchAssignmentsGiven TenantMembershipBranch[] @relation("BranchAssigner")
 
   @@map("users")
 }
@@ -133,6 +141,7 @@ model Tenant {
   updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
   profile           TenantProfile?
   settings          TenantSetting[]
+  branches          Branch[]
   memberships       TenantMembership[]
   invitations       TenantInvitation[]
   roles             TenantRole[]
@@ -167,26 +176,59 @@ model TenantSetting {
   @@map("tenant_settings")
 }
 
+model Branch {
+  id          String                   @id @default(uuid()) @db.Uuid
+  tenantId    String                   @map("tenant_id") @db.Uuid
+  code        String                   @db.VarChar(64)
+  name        String                   @db.VarChar(160)
+  status      BranchStatus             @default(ACTIVE)
+  createdAt   DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant      Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  memberships TenantMembershipBranch[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@map("branches")
+}
+
 model TenantMembership {
-  id              String                 @id @default(cuid()) @db.Text
-  tenantId        String                 @map("tenant_id") @db.Uuid
-  userId          String                 @map("user_id") @db.Text
-  status          TenantMembershipStatus @default(INVITED)
-  authVersion     Int                    @default(1) @map("auth_version")
-  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant          Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  user            User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
-  sessions        Session[]              @relation("SessionMembership")
+  id              String                   @id @default(cuid()) @db.Text
+  tenantId        String                   @map("tenant_id") @db.Uuid
+  userId          String                   @map("user_id") @db.Text
+  status          TenantMembershipStatus   @default(INVITED)
+  authVersion     Int                      @default(1) @map("auth_version")
+  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant          Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user            User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sessions        Session[]                @relation("SessionMembership")
   invitation      TenantInvitation?
   roleAssignments TenantMembershipRole[]
-  auditEvents     TenantAuditEvent[]     @relation("TenantAuditActor")
+  branches        TenantMembershipBranch[]
+  auditEvents     TenantAuditEvent[]       @relation("TenantAuditActor")
 
   @@unique([tenantId, id])
   @@unique([tenantId, id, userId])
   @@unique([tenantId, userId])
   @@index([userId, status])
   @@map("tenant_memberships")
+}
+
+model TenantMembershipBranch {
+  tenantId         String           @map("tenant_id") @db.Uuid
+  membershipId     String           @map("membership_id") @db.Text
+  branchId         String           @map("branch_id") @db.Uuid
+  assignedByUserId String           @map("assigned_by_user_id") @db.Text
+  assignedAt       DateTime         @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  membership       TenantMembership @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  branch           Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  assignedBy       User             @relation("BranchAssigner", fields: [assignedByUserId], references: [id], onDelete: Restrict)
+
+  @@id([tenantId, membershipId, branchId])
+  @@index([tenantId, branchId])
+  @@map("tenant_membership_branches")
 }
 
 model TenantInvitation {

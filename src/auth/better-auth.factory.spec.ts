@@ -33,6 +33,7 @@ describe('createBetterAuth', () => {
       secret: randomBytes(32).toString('base64'),
       baseURL: 'http://localhost:4000',
       trustedOrigins: ['http://localhost:3000'],
+      sendVerificationOTP: vi.fn().mockResolvedValue(undefined),
     });
 
     expect(auth.handler).toBeTypeOf('function');

@@ -4,6 +4,8 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { Pool } from 'pg';
 import { AppModule } from '../src/app.module.js';
+import { AuthService } from '../src/auth/auth.service.js';
+import { registerAuthHandler } from '../src/auth/auth-handler.js';
 import { DatabaseService } from '../src/database/database.service.js';
 
 describe('Health API (e2e)', () => {
@@ -14,8 +16,9 @@ describe('Health API (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication({ bodyParser: false });
     app.setGlobalPrefix('api/v1');
+    registerAuthHandler(app, app.get(AuthService).auth);
     await app.init();
   });
 
@@ -32,7 +35,7 @@ describe('Health API (e2e)', () => {
       .expect({ status: 'ok' });
   });
 
-  it('does not expose Better Auth routes before tenant controls are implemented', () => {
+  it('does not expose unapproved Better Auth endpoints', () => {
     return request(app.getHttpServer()).get('/api/v1/auth/ok').expect(404);
   });
 

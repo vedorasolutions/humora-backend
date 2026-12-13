@@ -55,6 +55,9 @@ async function seedSuperAdmin() {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtext('humora:platform-super-admin-seed'))",
+    );
 
     const existingAdmins = await client.query(
       `SELECT administrator.user_id, account.email::text AS email, administrator.status
@@ -64,6 +67,11 @@ async function seedSuperAdmin() {
     );
 
     if (existingAdmins.rows.length > 0) {
+      if (existingAdmins.rows.length !== 1) {
+        throw new Error(
+          'Multiple Platform Super Admin records already exist; refusing to alter platform access.',
+        );
+      }
       const matching = existingAdmins.rows.find(
         (row) => row.email.toLowerCase() === superAdminEmail,
       );
@@ -73,13 +81,16 @@ async function seedSuperAdmin() {
         );
       }
 
-      await client.query(
-        `INSERT INTO public.system_role_assignments
-           (user_id, role_id, granted_by_user_id, created_at)
-         VALUES ($1, 'system_platform_admin', $1, statement_timestamp())
-         ON CONFLICT (user_id, role_id) DO NOTHING`,
+      const roleAssignment = await client.query(
+        `SELECT 1 FROM public.system_role_assignments
+         WHERE user_id = $1 AND role_id = 'system_platform_admin'`,
         [matching.user_id],
       );
+      if (roleAssignment.rowCount !== 1) {
+        throw new Error(
+          'The seeded administrator is missing its platform role; refusing to restore privileges automatically.',
+        );
+      }
       await client.query('COMMIT');
       console.log(
         `Platform Super Admin already seeded for ${superAdminEmail} (status: ${matching.status}).`,

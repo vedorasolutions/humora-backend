@@ -135,6 +135,13 @@ export function validateEnvironment(
 
   if (
     environment.NODE_ENV === 'production' &&
+    (!environment.SMTP_USER || !environment.SMTP_PASSWORD)
+  ) {
+    throw new Error('Production SMTP credentials must be configured.');
+  }
+
+  if (
+    environment.NODE_ENV === 'production' &&
     (new URL(environment.BETTER_AUTH_URL).protocol !== 'https:' ||
       environment.CORS_ORIGINS.split(',').some((origin) => {
         try {

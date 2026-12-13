@@ -429,8 +429,8 @@ DECLARE
   invitation_row public.tenant_invitations%ROWTYPE;
   resolved_slug text;
 BEGIN
-  SELECT invitation.*, tenant.slug::text
-  INTO invitation_row, resolved_slug
+  SELECT invitation.*
+  INTO invitation_row
   FROM public.tenant_invitations AS invitation
   JOIN public.tenants AS tenant
     ON tenant.id = invitation.tenant_id
@@ -456,6 +456,11 @@ BEGIN
     RAISE EXCEPTION 'No pending Tenant Admin invitation found for this active company.'
       USING ERRCODE = 'P0002';
   END IF;
+
+  SELECT tenant.slug::text
+  INTO resolved_slug
+  FROM public.tenants AS tenant
+  WHERE tenant.id = p_tenant_id;
 
   UPDATE public.tenant_invitations AS invitation
   SET token_hash = p_token_hash,

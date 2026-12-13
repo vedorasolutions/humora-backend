@@ -6,10 +6,10 @@ import { MailService } from './mail.service.js';
 const { sendMailMock, closeMock, createTransportMock } = vi.hoisted(() => {
   const sendMail = vi.fn().mockResolvedValue({ messageId: 'mock-id' });
   const close = vi.fn();
-  const createTransport = vi.fn((_options: Record<string, unknown>) => ({
-    sendMail,
-    close,
-  }));
+  const createTransport = vi.fn((_options: Record<string, unknown>) => {
+    void _options;
+    return { sendMail, close };
+  });
   return {
     sendMailMock: sendMail,
     closeMock: close,

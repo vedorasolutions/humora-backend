@@ -7,6 +7,7 @@ import { HealthModule } from './modules/health/health.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { TenantAdminModule } from './modules/tenant-admin/tenant-admin.module.js';
+import { PlatformAdminModule } from './modules/platform-admin/platform-admin.module.js';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { TenantAdminModule } from './modules/tenant-admin/tenant-admin.module.js
     RedisModule,
     AuthModule,
     TenantAdminModule,
+    PlatformAdminModule,
     HealthModule,
   ],
 })

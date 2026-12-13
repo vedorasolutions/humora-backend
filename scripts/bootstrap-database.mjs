@@ -106,13 +106,40 @@ async function writeEnvironment(path, values) {
 }
 
 async function appendMissingEnvironment(path, existing, values) {
-  const missing = Object.entries(values).filter(([key]) => !existing[key]);
+  const missing = Object.entries(values).filter(
+    ([key]) => !Object.hasOwn(existing, key),
+  );
   if (missing.length === 0) {
     return;
   }
 
   const body = missing.map(([key, value]) => `${key}=${value}`).join('\n');
   await appendFile(path, `\n${body}\n`, { mode: 0o600 });
+}
+
+async function synchronizeEnvironment(path, values, keys) {
+  const source = await readFile(path, 'utf8');
+  const updates = new Map(keys.map((key) => [key, values[key]]));
+  const updated = new Set();
+  const lines = source.split(/\r?\n/).map((line) => {
+    const match = /^([A-Z_][A-Z0-9_]*)=/.exec(line);
+    if (!match || !updates.has(match[1])) {
+      return line;
+    }
+
+    const key = match[1];
+    updated.add(key);
+    return `${key}=${updates.get(key)}`;
+  });
+  for (const [key, value] of updates) {
+    if (!updated.has(key)) {
+      lines.push(`${key}=${value}`);
+    }
+  }
+  const output = `${lines.join('\n').replace(/\n+$/, '')}\n`;
+  if (output !== source) {
+    await writeFile(path, output, { mode: 0o600 });
+  }
 }
 
 async function bootstrap() {
@@ -281,7 +308,7 @@ async function bootstrap() {
     SMTP_PASSWORD: composeEnvironment.SMTP_PASSWORD ?? '',
     SMTP_FROM:
       composeEnvironment.SMTP_FROM ??
-      'HUMORA HRMS <no-reply@humora.local>',
+      'HUMORA HRMS <your-gmail-address@gmail.com>',
     SUPER_ADMIN_EMAIL: composeEnvironment.SUPER_ADMIN_EMAIL ?? '',
   };
   if (!existsSync(runtimeEnvironmentPath)) {
@@ -292,6 +319,15 @@ async function bootstrap() {
       existingRuntime,
       runtimeSettings,
     );
+    await synchronizeEnvironment(runtimeEnvironmentPath, runtimeSettings, [
+      'SMTP_HOST',
+      'SMTP_PORT',
+      'SMTP_SECURE',
+      'SMTP_USER',
+      'SMTP_PASSWORD',
+      'SMTP_FROM',
+      'SUPER_ADMIN_EMAIL',
+    ]);
   }
 
   const testRuntimeSettings = {

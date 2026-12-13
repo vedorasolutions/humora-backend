@@ -64,9 +64,7 @@ describe('validateEnvironment', () => {
         ...validConfig,
         NODE_ENV: 'production',
       }),
-    ).toThrow(
-      'Production authentication URL and CORS origins must use HTTPS.',
-    );
+    ).toThrow('Production authentication URL and CORS origins must use HTTPS.');
   });
 
   it('accepts HTTPS production authentication and frontend origins', () => {
@@ -78,5 +76,18 @@ describe('validateEnvironment', () => {
         CORS_ORIGINS: 'https://app.example.com',
       }),
     ).not.toThrow();
+  });
+
+  it('requires authenticated SMTP in production', () => {
+    expect(() =>
+      validateEnvironment({
+        ...validConfig,
+        NODE_ENV: 'production',
+        BETTER_AUTH_URL: 'https://api.example.com',
+        CORS_ORIGINS: 'https://app.example.com',
+        SMTP_USER: '',
+        SMTP_PASSWORD: '',
+      }),
+    ).toThrow('Production SMTP credentials must be configured.');
   });
 });

@@ -242,12 +242,7 @@ export function createBetterAuth(
 
           if (
             !tenantSlug ||
-            !(await mayRequestOtp(
-              database,
-              email,
-              tenantSlug,
-              invitationToken,
-            ))
+            !(await mayRequestOtp(database, email, tenantSlug, invitationToken))
           ) {
             return;
           }

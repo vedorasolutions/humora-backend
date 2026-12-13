@@ -1,8 +1,8 @@
 # HUMORA HRMS Backend
 
 Standalone NestJS modular-monolith API. The prototype includes tenant-bound
-authentication and tenant-scoped access administration; HR business modules
-and platform-level administration remain out of scope.
+authentication, tenant access administration, and minimal platform company
+provisioning. HR business modules remain out of scope.
 
 ## Requirements
 
@@ -17,6 +17,7 @@ Run commands from this directory:
 ```powershell
 Set-Location 'D:\Shreya\FreeLance\Humora\backend'
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Configure SMTP credentials and SUPER_ADMIN_EMAIL in .env before continuing.
 pnpm install
 pnpm infra:up
 pnpm db:bootstrap
@@ -25,7 +26,7 @@ pnpm exec prisma migrate deploy
 pnpm db:migrate:test
 pnpm test:rls
 pnpm test:e2e
-pnpm tenant:provision
+pnpm db:seed:super-admin
 pnpm start:dev
 ```
 
@@ -62,9 +63,8 @@ isolated `humora_test` database and require the current migrations to be
 deployed there first with `pnpm db:migrate:test`.
 `pnpm test:rls` exercises the migration-defined tenant boundaries, scoped
 authorization functions, invitation/session binding, and append-only audit
-access against synthetic fixtures in `humora_test`. The e2e suite also sends
-test OTP messages through Mailpit and verifies active-member and invitation
-session binding.
+access against synthetic fixtures in `humora_test`. End-to-end tests replace
+the mail provider with a test double; they do not send real emails.
 
 The API listens on <http://localhost:4000>. Swagger is available at
 <http://localhost:4000/api/v1/docs> outside production.
@@ -92,17 +92,24 @@ Environment variables in `.env`:
 - `REDIS_URL`
 - `SMTP_HOST`
 - `SMTP_PORT`
-- `MAILPIT_WEB_PORT`
+- `SMTP_SECURE`
+- `SMTP_USER`
+- `SMTP_PASSWORD`
 - `SMTP_FROM`
+- `SUPER_ADMIN_EMAIL`
 
 Compose binds PostgreSQL and Redis to localhost only. Override the host ports
 in `.env` if those defaults are already in use, and update the corresponding
 ports in `DATABASE_URL` and `REDIS_URL`. Application runtime configuration is
 generated separately and contains `DATABASE_URL`, `AUTH_DATABASE_URL`,
-`REDIS_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `PORT`, `NODE_ENV`, and
-`CORS_ORIGINS`, `SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM`; do not copy the
-administrator credentials into that file. Mailpit's inbox is available at
-<http://localhost:8025>.
+`REDIS_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `PORT`, `NODE_ENV`,
+`CORS_ORIGINS`, all six `SMTP_*` settings, and `SUPER_ADMIN_EMAIL`. Do not copy
+the database administrator credentials into that file.
+
+For Gmail, use `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and
+`SMTP_SECURE=false` (STARTTLS). Set `SMTP_USER` to the sending Gmail address,
+`SMTP_PASSWORD` to its Google App Password, and `SMTP_FROM` to a sender
+authorized for that account. Configure real values only in ignored `.env`.
 
 ## Health endpoints
 
@@ -121,7 +128,6 @@ From this directory, run:
 ```powershell
 pnpm infra:up
 pnpm db:bootstrap
-pnpm exec prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script
 pnpm exec prisma migrate deploy
 pnpm db:migrate:test
 ```
@@ -140,7 +146,9 @@ invitation tables. M06 adds a restricted session-validity function that
 invalidates sessions when a tenant or membership becomes inactive or the
 membership authentication version changes. M07 adds tenant-scoped branches and
 branch assignments plus four built-in roles. M08 provisions those roles when a
-tenant is created manually.
+tenant is created. M09 adds a distinct platform session scope and restricted
+database functions for the seeded Platform Super Admin to provision companies
+with default roles and an initial Tenant Admin invitation.
 
 The migration SQL is stored under `prisma/migrations`; custom SQL for roles,
 row-level security, functions, grants, and constraints is reviewed alongside
@@ -153,8 +161,8 @@ Never use `prisma db push` or `prisma migrate reset` for this project.
 
 Better Auth `1.7.30` and its matching Prisma adapter are installed. The
 authentication module uses the separate `humora_auth_runtime` database role
-and sends email OTPs through the local Mailpit SMTP service. Password
-authentication and implicit user sign-up are disabled. The public auth handler
+and sends email OTPs and invitation links through the configured SMTP service.
+Password authentication and implicit user sign-up are disabled. The public auth handler
 only exposes OTP request, OTP sign-in, session lookup, and sign-out routes;
 other Better Auth plugin endpoints return 404.
 
@@ -179,11 +187,20 @@ four endpoints listed above.
 
 ## Tenant administration
 
-There is no platform tenant or system-scoped administrator in this prototype.
-Provision tenants explicitly using `pnpm tenant:provision` after migrations
-are current. The operator supplies a tenant, initial branch, and initial
-Tenant Admin email; the Tenant Admin can then sign in with email OTP. This
-operator command uses `MIGRATION_DATABASE_URL`; it is not an API endpoint.
+There is no platform tenant. Set `SUPER_ADMIN_EMAIL` in `.env`, run
+`pnpm db:bootstrap`, apply migrations, then seed the single Platform Super
+Admin:
+
+```powershell
+pnpm db:seed:super-admin
+```
+
+The seed command is idempotent and uses `MIGRATION_DATABASE_URL`. It refuses
+to transfer platform privileges if an administrator already exists for a
+different email. Sign in at `/login` using the Platform admin option. Company
+creation provisions the tenant, four default roles, an HQ branch, and an
+initial Tenant Admin invitation in one database transaction. The internal
+`pnpm tenant:provision` script remains available for recovery/testing only.
 
 Tenant APIs are under `/api/v1/tenant-admin` and require the tenant session
 cookie plus the relevant tenant permission. They provide member invitations
@@ -201,3 +218,11 @@ different permission set. Invitation links expire after seven days and are
 one-time; accepting one still requires email OTP. Session cookies are
 HttpOnly and SameSite=Lax; production requires HTTPS for the authentication
 URL and all CORS origins.
+
+Platform APIs are under `/api/v1/platform-admin/companies` and require the
+platform session plus the relevant system permission. They list companies,
+create a company and invite its initial Tenant Admin, activate/suspend a
+company, invite an initial Tenant Admin for a company without one, and resend a
+pending Tenant Admin invitation. Platform sessions have
+no tenant ID or membership and are rejected by tenant-scoped APIs. They do not
+grant access to tenant business records.

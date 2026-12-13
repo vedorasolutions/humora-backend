@@ -40,11 +40,14 @@ const migrationUrl = new URL(migrationEnvironment.MIGRATION_DATABASE_URL);
 migrationUrl.pathname = '/humora_test';
 
 const inviterId = `auth_inviter_${randomUUID()}`;
+const platformAdminId = `auth_platform_admin_${randomUUID()}`;
+const platformAdminEmail = `platform-${randomUUID()}@example.invalid`;
 const activeUserId = `auth_active_${randomUUID()}`;
 const invitedUserId = `auth_invited_${randomUUID()}`;
 const managerUserId = `auth_manager_${randomUUID()}`;
 const activeTenantId = randomUUID();
 const invitedTenantId = randomUUID();
+const noAdminTenantId = randomUUID();
 const activeMembershipId = `auth_membership_${randomUUID()}`;
 const invitedMembershipId = `auth_membership_${randomUUID()}`;
 const managerMembershipId = `auth_membership_${randomUUID()}`;
@@ -56,14 +59,19 @@ const activeEmail = `auth-${randomUUID()}@example.invalid`;
 const invitedEmail = `auth-${randomUUID()}@example.invalid`;
 const managerEmail = `auth-${randomUUID()}@example.invalid`;
 const issuedEmail = `auth-${randomUUID()}@example.invalid`;
+const platformInviteEmail = `platform-invite-${randomUUID()}@example.invalid`;
+const initialAdminEmail = `initial-admin-${randomUUID()}@example.invalid`;
 const activeTenantSlug = `auth-${randomUUID().slice(0, 8)}`;
 const invitedTenantSlug = `auth-${randomUUID().slice(0, 8)}`;
+const noAdminTenantSlug = `auth-${randomUUID().slice(0, 8)}`;
 const invitationToken = randomBytes(32).toString('base64url');
 const invitationTokenHash = createHash('sha256')
   .update(invitationToken)
   .digest('hex');
 let app: INestApplication<App> | undefined;
 let migrationPool: Pool | undefined;
+const createdCompanyIds: string[] = [];
+const createdCompanyAdminEmails: string[] = [];
 
 @Controller('auth-test')
 @UseGuards(AuthGuard, PermissionGuard)
@@ -73,13 +81,18 @@ class AuthTestController {
   @Get('members')
   @RequireTenantPermission('tenant.members.read')
   getMembers(@Req() request: AuthenticatedRequest) {
-    return { tenantId: request.authContext?.tenantId ?? null };
+    const principal = request.authContext;
+    return {
+      tenantId: principal?.scope === 'TENANT' ? principal.tenantId : null,
+    };
   }
 
   @Get('tenant-settings')
   @RequireTenantPermission('tenant.settings.read')
   getTenantSettings(@Req() request: AuthenticatedRequest) {
-    const tenantId = request.authContext?.tenantId;
+    const principal = request.authContext;
+    const tenantId =
+      principal?.scope === 'TENANT' ? principal.tenantId : undefined;
     if (!tenantId) {
       throw new UnauthorizedException();
     }
@@ -139,6 +152,7 @@ async function seedFixtures(): Promise<void> {
       [activeUserId, activeEmail, 'Auth test active user'],
       [invitedUserId, invitedEmail, 'Auth test invited user'],
       [managerUserId, managerEmail, 'Auth test manager'],
+      [platformAdminId, platformAdminEmail, 'Auth test platform admin'],
     ]) {
       await migrationPool.query(
         `INSERT INTO public.users
@@ -149,12 +163,33 @@ async function seedFixtures(): Promise<void> {
     }
 
     await migrationPool.query(
+      `INSERT INTO public.system_administrators
+         (user_id, status, auth_version, created_at, updated_at)
+       VALUES ($1, 'ACTIVE', 1, statement_timestamp(), statement_timestamp())`,
+      [platformAdminId],
+    );
+    await migrationPool.query(
+      `INSERT INTO public.system_role_assignments
+         (user_id, role_id, granted_by_user_id, created_at)
+       VALUES ($1, 'system_platform_admin', $1, statement_timestamp())`,
+      [platformAdminId],
+    );
+
+    await migrationPool.query(
       `INSERT INTO public.tenants
          (id, slug, name, status, created_at, updated_at)
        VALUES
          ($1, $2, 'Auth active fixture', 'ACTIVE', statement_timestamp(), statement_timestamp()),
-         ($3, $4, 'Auth invitation fixture', 'ACTIVE', statement_timestamp(), statement_timestamp())`,
-      [activeTenantId, activeTenantSlug, invitedTenantId, invitedTenantSlug],
+         ($3, $4, 'Auth invitation fixture', 'ACTIVE', statement_timestamp(), statement_timestamp()),
+         ($5, $6, 'Auth company without admin', 'ACTIVE', statement_timestamp(), statement_timestamp())`,
+      [
+        activeTenantId,
+        activeTenantSlug,
+        invitedTenantId,
+        invitedTenantSlug,
+        noAdminTenantId,
+        noAdminTenantSlug,
+      ],
     );
     await migrationPool.query(
       `INSERT INTO public.branches
@@ -332,6 +367,18 @@ async function requestOtp(
   });
 }
 
+async function requestPlatformOtp(email: string): Promise<void> {
+  if (!app) {
+    throw new Error('The test application has not been initialized.');
+  }
+  await request(app.getHttpServer())
+    .post('/api/v1/auth/email-otp/send-verification-otp')
+    .set('Origin', 'http://localhost:3000')
+    .set('x-humora-auth-scope', 'platform')
+    .send({ email, type: 'sign-in' })
+    .expect(200, { success: true });
+}
+
 async function signIn(
   email: string,
   otp: string,
@@ -349,6 +396,17 @@ async function signIn(
     .post('/api/v1/auth/sign-in/email-otp')
     .set('Origin', 'http://localhost:3000')
     .send(payload)
+    .expect(200);
+}
+
+async function signInPlatform(email: string, otp: string) {
+  if (!app) {
+    throw new Error('The test application has not been initialized.');
+  }
+  return request(app.getHttpServer())
+    .post('/api/v1/auth/sign-in/email-otp')
+    .set('Origin', 'http://localhost:3000')
+    .send({ email, otp, authScope: 'platform' })
     .expect(200);
 }
 
@@ -401,10 +459,29 @@ afterAll(async () => {
     await migrationPool.query('BEGIN');
     try {
       const users = await migrationPool.query<{ id: string }>(
-        'SELECT id FROM public.users WHERE id = $1 OR email = ANY($2::citext[])',
-        [inviterId, [activeEmail, invitedEmail, managerEmail, issuedEmail]],
+        `SELECT id FROM public.users
+         WHERE id = ANY($1::text[]) OR email = ANY($2::citext[])`,
+        [
+          [inviterId, platformAdminId],
+          [
+            activeEmail,
+            invitedEmail,
+            managerEmail,
+            issuedEmail,
+            platformAdminEmail,
+            platformInviteEmail,
+            initialAdminEmail,
+            ...createdCompanyAdminEmails,
+          ],
+        ],
       );
       const userIds = users.rows.map((row) => row.id);
+      await migrationPool.query(
+        `DELETE FROM public.system_audit_events
+         WHERE actor_user_id = ANY($1::text[])
+            OR target_tenant_id = ANY($2::uuid[])`,
+        [userIds, createdCompanyIds],
+      );
       await migrationPool.query(
         'DELETE FROM public.sessions WHERE user_id = ANY($1::text[])',
         [userIds],
@@ -417,52 +494,141 @@ afterAll(async () => {
             `%${invitedEmail}%`,
             `%${managerEmail}%`,
             `%${issuedEmail}%`,
+            `%${platformAdminEmail}%`,
+            `%${platformInviteEmail}%`,
+            `%${initialAdminEmail}%`,
+            ...createdCompanyAdminEmails.map((email) => `%${email}%`),
           ],
         ],
       );
       await migrationPool.query(
+        'DELETE FROM public.system_role_assignments WHERE user_id = ANY($1::text[])',
+        [userIds],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.system_administrators WHERE user_id = ANY($1::text[])',
+        [userIds],
+      );
+      await migrationPool.query(
         'DELETE FROM public.tenant_invitations WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_audit_events WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_membership_branches WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_membership_roles WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_settings WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_role_permissions WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_memberships WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_roles WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.branches WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_profiles WHERE tenant_id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.tenants WHERE id = ANY($1::uuid[])',
-        [[activeTenantId, invitedTenantId]],
+        [
+          [
+            activeTenantId,
+            invitedTenantId,
+            noAdminTenantId,
+            ...createdCompanyIds,
+          ],
+        ],
       );
       await migrationPool.query(
         'DELETE FROM public.users WHERE id = ANY($1::text[])',
@@ -513,6 +679,10 @@ describe('Tenant-bound Better Auth OTP', () => {
       .get('/api/v1/auth-test/tenant-settings')
       .set('Cookie', cookieHeader)
       .expect(200, [{ key: 'auth-e2e', value: { scope: 'active' } }]);
+    await request(app!.getHttpServer())
+      .get('/api/v1/platform-admin/companies')
+      .set('Cookie', cookieHeader)
+      .expect(403);
 
     const rolesResponse = await request(app!.getHttpServer())
       .get('/api/v1/tenant-admin/roles')
@@ -590,6 +760,207 @@ describe('Tenant-bound Better Auth OTP', () => {
       .get('/api/v1/auth-test/members')
       .set('Cookie', cookieHeader)
       .expect(401);
+  });
+
+  it('creates companies, sends invitations, and isolates platform sessions', async () => {
+    const sentCount = sentOtpEmails.length;
+    await requestPlatformOtp(activeEmail);
+    expect(sentOtpEmails).toHaveLength(sentCount);
+
+    await requestPlatformOtp(platformAdminEmail);
+    const platformOtp = await readOtp(platformAdminEmail);
+    const platformSignIn = await signInPlatform(
+      platformAdminEmail,
+      platformOtp,
+    );
+    const platformCookie = sessionCookieHeader(platformSignIn);
+    const session = await request(app!.getHttpServer())
+      .get('/api/v1/auth/get-session')
+      .set('Cookie', platformCookie)
+      .expect(200);
+    expect(session.body.session).toMatchObject({
+      scope: 'PLATFORM',
+      tenantId: null,
+      membershipId: null,
+    });
+
+    await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/roles')
+      .set('Cookie', platformCookie)
+      .expect(403);
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/tenant-settings')
+      .set('Cookie', platformCookie)
+      .expect(403);
+
+    createdCompanyAdminEmails.push(platformInviteEmail);
+    const created = await request(app!.getHttpServer())
+      .post('/api/v1/platform-admin/companies')
+      .set('Cookie', platformCookie)
+      .send({
+        companyName: 'Platform Test Company',
+        adminName: 'Platform Invite User',
+        adminEmail: platformInviteEmail,
+      })
+      .expect(201);
+    const companyId = created.body.id as string;
+    const tenantSlug = created.body.slug as string;
+    createdCompanyIds.push(companyId);
+    expect(tenantSlug).toMatch(/^platform-test-company-[0-9a-f]{8}$/);
+    expect(created.body.status).toBe('ACTIVE');
+
+    const companyRows = await request(app!.getHttpServer())
+      .get('/api/v1/platform-admin/companies')
+      .set('Cookie', platformCookie)
+      .expect(200);
+    const listedCompany = companyRows.body.find(
+      (company: { id: string }) => company.id === companyId,
+    );
+    expect(listedCompany).toMatchObject({
+      id: companyId,
+      slug: tenantSlug,
+      adminEmail: platformInviteEmail,
+      adminMembershipStatus: 'INVITED',
+    });
+    expect(listedCompany.pendingInvitationId).toBeTruthy();
+
+    const provisioned = await migrationPool!.query(
+      `SELECT tenant.status,
+              membership.status AS membership_status,
+              invitation.status AS invitation_status,
+              count(DISTINCT role.id)::int AS role_count
+       FROM public.tenants AS tenant
+       JOIN public.tenant_memberships AS membership
+         ON membership.tenant_id = tenant.id
+       JOIN public.tenant_membership_roles AS assignment
+         ON assignment.tenant_id = membership.tenant_id
+        AND assignment.membership_id = membership.id
+       JOIN public.tenant_roles AS role
+         ON role.tenant_id = assignment.tenant_id
+        AND role.id = assignment.role_id
+       JOIN public.tenant_invitations AS invitation
+         ON invitation.tenant_id = membership.tenant_id
+        AND invitation.membership_id = membership.id
+       WHERE tenant.id = $1 AND role.code = 'TENANT_ADMIN'
+       GROUP BY tenant.status, membership.status, invitation.status`,
+      [companyId],
+    );
+    expect(provisioned.rows).toEqual([
+      {
+        status: 'ACTIVE',
+        membership_status: 'INVITED',
+        invitation_status: 'PENDING',
+        role_count: 1,
+      },
+    ]);
+    const defaultRoles = await migrationPool!.query(
+      'SELECT count(*)::int AS count FROM public.tenant_roles WHERE tenant_id = $1',
+      [companyId],
+    );
+    expect(defaultRoles.rows[0].count).toBe(4);
+
+    const initialToken = await readInvitationToken(platformInviteEmail);
+    const suspended = await request(app!.getHttpServer())
+      .patch(`/api/v1/platform-admin/companies/${companyId}/status`)
+      .set('Cookie', platformCookie)
+      .send({ status: 'SUSPENDED' })
+      .expect(200);
+    expect(suspended.body.status).toBe('SUSPENDED');
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/platform-admin/companies/${companyId}/status`)
+      .set('Cookie', platformCookie)
+      .send({ status: 'ACTIVE' })
+      .expect(200);
+
+    await request(app!.getHttpServer())
+      .post(`/api/v1/platform-admin/companies/${companyId}/resend-invitation`)
+      .set('Cookie', platformCookie)
+      .expect(201);
+    const replacementToken = await readInvitationToken(platformInviteEmail);
+    expect(replacementToken).not.toBe(initialToken);
+
+    const replacementTokenHash = createHash('sha256')
+      .update(replacementToken)
+      .digest('hex');
+    const storedInvitation = await migrationPool!.query(
+      'SELECT token_hash FROM public.tenant_invitations WHERE tenant_id = $1',
+      [companyId],
+    );
+    expect(storedInvitation.rows[0].token_hash.trim()).toBe(
+      replacementTokenHash,
+    );
+
+    const otpCountBeforeStaleLink = sentOtpEmails.length;
+    await requestOtp(platformInviteEmail, tenantSlug, initialToken);
+    expect(sentOtpEmails).toHaveLength(otpCountBeforeStaleLink);
+    await requestOtp(platformInviteEmail, tenantSlug, replacementToken);
+    const invitedOtp = await readOtp(platformInviteEmail);
+    const invitedSignIn = await signIn(
+      platformInviteEmail,
+      invitedOtp,
+      tenantSlug,
+      replacementToken,
+    );
+    const tenantCookie = sessionCookieHeader(invitedSignIn);
+    const tenantSession = await request(app!.getHttpServer())
+      .get('/api/v1/auth/get-session')
+      .set('Cookie', tenantCookie)
+      .expect(200);
+    expect(tenantSession.body.session).toMatchObject({
+      scope: 'TENANT',
+      tenantId: companyId,
+    });
+    await request(app!.getHttpServer())
+      .get('/api/v1/platform-admin/companies')
+      .set('Cookie', tenantCookie)
+      .expect(403);
+    await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/roles')
+      .set('Cookie', tenantCookie)
+      .expect(200);
+
+    createdCompanyAdminEmails.push(initialAdminEmail);
+    await request(app!.getHttpServer())
+      .post(`/api/v1/platform-admin/companies/${noAdminTenantId}/invitations`)
+      .set('Cookie', platformCookie)
+      .send({
+        adminName: 'Initial Tenant Admin',
+        adminEmail: initialAdminEmail,
+      })
+      .expect(201);
+    const initialAdminToken = await readInvitationToken(initialAdminEmail);
+    await requestOtp(initialAdminEmail, noAdminTenantSlug, initialAdminToken);
+    const initialAdminOtp = await readOtp(initialAdminEmail);
+    const initialAdminSignIn = await signIn(
+      initialAdminEmail,
+      initialAdminOtp,
+      noAdminTenantSlug,
+      initialAdminToken,
+    );
+    const initialAdminCookie = sessionCookieHeader(initialAdminSignIn);
+    const initialAdminSession = await request(app!.getHttpServer())
+      .get('/api/v1/auth/get-session')
+      .set('Cookie', initialAdminCookie)
+      .expect(200);
+    expect(initialAdminSession.body.session).toMatchObject({
+      scope: 'TENANT',
+      tenantId: noAdminTenantId,
+    });
+
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/platform-admin/companies/${companyId}/status`)
+      .set('Cookie', platformCookie)
+      .send({ status: 'SUSPENDED' })
+      .expect(200);
+    await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/roles')
+      .set('Cookie', tenantCookie)
+      .expect(401);
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/platform-admin/companies/${companyId}/status`)
+      .set('Cookie', platformCookie)
+      .send({ status: 'ACTIVE' })
+      .expect(200);
   });
 
   it('accepts a pending invitation only after email OTP verification', async () => {

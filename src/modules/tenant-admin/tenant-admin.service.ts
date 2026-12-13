@@ -158,6 +158,10 @@ export class TenantAdminService {
   async createInvitation(
     principal: TenantAuthenticatedContext,
     input: CreateInvitationDto,
+    link?: (
+      tx: Prisma.TransactionClient,
+      membershipId: string,
+    ) => Promise<void>,
   ) {
     const email = input.email.trim().toLowerCase();
     const user = await findOrCreateUser(this.authDatabase, email, input.name);
@@ -225,6 +229,7 @@ export class TenantAdminService {
             assignedByUserId: principal.userId,
           })),
         });
+        await link?.(transaction, membership.id);
         const createdInvitation = await transaction.tenantInvitation.create({
           data: {
             tenantId: principal.tenantId,
@@ -407,13 +412,15 @@ export class TenantAdminService {
                   memberships: true,
                   holidayAssignments: true,
                   weeklyOffs: true,
+                  employees: true,
+                  documentBranches: true,
                 },
               },
             },
           });
           if (Object.values(existing._count).some((n) => n > 0))
             throw new ConflictException(
-              'This branch is assigned to members, holidays or weekly offs. Remove those references first.',
+              'This branch is still assigned to members, employees, documents or calendars.',
             );
         }
         let branch;

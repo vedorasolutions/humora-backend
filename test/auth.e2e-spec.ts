@@ -27,6 +27,7 @@ import { registerAuthHandler } from '../src/auth/auth-handler.js';
 import { MailService } from '../src/auth/mail.service.js';
 import { PermissionGuard } from '../src/auth/permission.guard.js';
 import { RequireTenantPermission } from '../src/auth/permission.decorator.js';
+import { verifyPeople } from './people-checks.js';
 import { verifyOrganization } from './organization-checks.js';
 import { DatabaseService } from '../src/database/database.service.js';
 
@@ -964,6 +965,26 @@ describe('Tenant-bound Better Auth OTP', () => {
       noAdminTenantId,
       activeTenantId,
       activeBranchId,
+    );
+    const employeeEmail = `employee-${randomUUID()}@example.invalid`;
+    createdCompanyAdminEmails.push(employeeEmail);
+    await verifyPeople(
+      app!.getHttpServer(),
+      initialAdminCookie,
+      app!.get(DatabaseService),
+      migrationPool!,
+      noAdminTenantId,
+      activeTenantId,
+      activeBranchId,
+      employeeEmail,
+      async () => {
+        const token = await readInvitationToken(employeeEmail);
+        await requestOtp(employeeEmail, noAdminTenantSlug, token);
+        const otp = await readOtp(employeeEmail);
+        return sessionCookieHeader(
+          await signIn(employeeEmail, otp, noAdminTenantSlug, token),
+        );
+      },
     );
     const initialAdminSession = await request(app!.getHttpServer())
       .get('/api/v1/auth/get-session')

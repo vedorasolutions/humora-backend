@@ -1,0 +1,181 @@
+import {
+  Module,
+  BadRequestException,
+  Controller,
+  UseGuards,
+  Get,
+  Post,
+  Put,
+  Body,
+  Param,
+  Query,
+  UseInterceptors,
+  UploadedFile,
+  Header,
+  StreamableFile,
+} from '@nestjs/common';
+import { AuthModule } from '../../auth/auth.module.js';
+import { AuthGuard } from '../../auth/auth.guard.js';
+import { PermissionGuard } from '../../auth/permission.guard.js';
+import { RequireTenantPermission as Need } from '../../auth/permission.decorator.js';
+import { TenantAdminModule } from '../tenant-admin/tenant-admin.module.js';
+import { Access, Principal, type Actor } from './access.js';
+import { Storage, upload, type Upload } from './storage.js';
+import { EmployeeDto, StatusDto } from './employee.dto.js';
+import { EmployeesService } from './employees.service.js';
+import {
+  DocumentsService,
+  CategoryDto,
+  TypeDto,
+  FileDto,
+  DecisionDto,
+} from './documents.service.js';
+@Controller('employees')
+@UseGuards(AuthGuard, PermissionGuard)
+@Need('tenant.employees.read')
+class EmployeesController {
+  constructor(private service: EmployeesService) {}
+  @Get() list(@Principal() p: Actor) {
+    return this.service.list(p);
+  }
+  @Get('masters') masters(@Principal() p: Actor) {
+    return this.service.masters(p);
+  }
+  @Put('departments/:id/head')
+  assignHead(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+    @Body('employeeId') employeeId: unknown,
+  ) {
+    if (typeof employeeId !== 'string')
+      throw new BadRequestException('Employee selection required.');
+    return this.service.assignHead(p, id, employeeId);
+  }
+  @Get('export')
+  @Header('Cache-Control', 'private, no-store')
+  async csv(@Principal() p: Actor) {
+    const rows = await this.service.list(p, true);
+    const quote = (input?: string | null) => {
+      const val = input || '';
+      return (
+        '"' +
+        (/^[\s]*[=+@-]/.test(val) ? "'" : '') +
+        val.replaceAll('"', '""') +
+        '"'
+      );
+    };
+    const body = [
+      'Code,First name,Last name,Branch,Department,Designation,Employment type,Manager,Joining,Status',
+      ...rows.map((r) =>
+        [
+          r.code,
+          r.firstName,
+          r.lastName,
+          r.branch.name,
+          r.department?.name,
+          r.designation?.name,
+          r.employmentType?.name,
+          r.manager?.code,
+          r.joiningDate.toISOString().slice(0, 10),
+          r.status,
+        ]
+          .map(quote)
+          .join(','),
+      ),
+    ].join('\r\n');
+    return new StreamableFile(Buffer.from(body), {
+      type: 'text/csv',
+      disposition: 'attachment; filename="employees.csv"',
+    });
+  }
+  @Get(':id') @Header('Cache-Control', 'private, no-store') detail(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+  ) {
+    return this.service.detail(p, id);
+  }
+  @Get(':id/photo') @Header('Cache-Control', 'private, no-store') photo(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+  ) {
+    return this.service.photo(p, id);
+  }
+  @Post()
+  @Need('tenant.employees.manage')
+  @UseInterceptors(upload(true))
+  create(
+    @Principal() p: Actor,
+    @Body() d: EmployeeDto,
+    @UploadedFile() f?: Upload,
+  ) {
+    return this.service.save(p, d.payload, f);
+  }
+  @Put(':id')
+  @Need('tenant.employees.manage')
+  @UseInterceptors(upload(true))
+  edit(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+    @Body() d: EmployeeDto,
+    @UploadedFile() f?: Upload,
+  ) {
+    return this.service.save(p, d.payload, f, id);
+  }
+  @Post(':id/invite') invite(@Principal() p: Actor, @Param('id') id: string) {
+    return this.service.invite(p, id);
+  }
+  @Post(':id/status') status(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+    @Body() d: StatusDto,
+  ) {
+    return this.service.status(p, id, d);
+  }
+}
+@Controller('documents')
+@UseGuards(AuthGuard, PermissionGuard)
+@Need('tenant.documents.read')
+class DocumentsController {
+  constructor(private service: DocumentsService) {}
+  @Get() @Header('Cache-Control', 'private, no-store') list(
+    @Principal() p: Actor,
+    @Query('employeeId') id?: string,
+  ) {
+    return this.service.list(p, id);
+  }
+  @Post('categories') category(@Principal() p: Actor, @Body() d: CategoryDto) {
+    return this.service.category(p, d);
+  }
+  @Post('types') type(@Principal() p: Actor, @Body() d: TypeDto) {
+    return this.service.type(p, d);
+  }
+  @Post()
+  @Need('tenant.documents.manage')
+  @UseInterceptors(upload())
+  upload(@Principal() p: Actor, @Body() d: FileDto, @UploadedFile() f: Upload) {
+    return this.service.upload(p, d, f);
+  }
+  @Post(':id/decision') decision(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+    @Body() d: DecisionDto,
+  ) {
+    return this.service.decision(p, id, d);
+  }
+  @Get(':id/versions/:version')
+  @Header('Cache-Control', 'private, no-store')
+  file(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+    @Param('version') version: string,
+    @Query('preview') preview?: string,
+  ) {
+    return this.service.file(p, id, version, preview === '1');
+  }
+}
+@Module({
+  imports: [AuthModule, TenantAdminModule],
+  controllers: [EmployeesController, DocumentsController],
+  providers: [Access, Storage, EmployeesService, DocumentsService],
+})
+export class PeopleModule {}

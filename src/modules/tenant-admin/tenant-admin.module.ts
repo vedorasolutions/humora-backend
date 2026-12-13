@@ -7,5 +7,6 @@ import { TenantAdminService } from './tenant-admin.service.js';
   imports: [AuthModule],
   controllers: [TenantAdminController],
   providers: [TenantAdminService],
+  exports: [TenantAdminService],
 })
 export class TenantAdminModule {}

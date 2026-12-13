@@ -1,0 +1,23 @@
+# Employees and documents
+
+Run the existing database bootstrap and forward migration workflow for development and test databases. Regenerate Prisma Client after applying `20261213120000_m16_people_documents`. No extra service is needed.
+
+## Local configuration
+
+Generate a random 32-byte key with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and set `EMPLOYEE_ENCRYPTION_KEY` in the ignored `.env.runtime`. Keep this 64-character hex key backed up separately from the database. Losing or replacing it prevents reading previous bank and identifier values. AES-256-GCM uses a fresh IV and authenticates tenant and employee IDs. Authorized profiles show masked values only. Blank input preserves a stored secret.
+
+Set `PRIVATE_STORAGE_DIR` to a persistent private directory outside the web root, or use the ignored default `backend/.private` when starting from the backend directory. Restrict its OS permissions to the API account. Back up the directory and database together. This prototype uses single-host local storage. Replicas would need shared private storage and a coordinated backup strategy. File validation checks metadata, size and signatures. It does not scan for malware or validate full file structure. Failed database writes trigger a reference check before file removal. Ambiguous failures and replaced profile photos can leave unreferenced files. Document versions are retained.
+
+## Access and workflow
+
+All paths are under `/api/v1`. Tenant Admin and HR Admin receive the new permissions. Existing custom roles retain their grants. Global branch access follows the membership module's read-all or branch-management grants. Other users are scoped to membership branches. Department head changes also need organization management and global scope. Configure custom roles with read access alongside the specific actions they need.
+
+- `tenant.employees.read` grants directory, personal profile, history and photo access. Grant this only to trusted HR staff. `manage` enables create and update, `export` enables directory CSV, `private` permits bank and identifier entry and masked display, `lifecycle` enables status actions and `separate` additionally permits separation and restricted reasons.
+- Use `GET /employees`, `/employees/masters`, `/employees/export`, `/employees/:id` and `/employees/:id/photo`. POST a new employee or PUT the complete edited form with its revision to the employee URL. Multipart fields are JSON text in `payload` and optional `file`. Codes use a global PostgreSQL sequence with tenant uniqueness. Numbers may skip. Profile details and education entries are bounded JSON fields.
+- PUT `/employees/departments/:id/head` to assign or clear a head. POST `/employees/:id/status` for manual transitions. Eligibility and last working dates are checked against the tenant calendar day. Activate upcoming employees on or after joining. Separate on or after the last working date. Reassign dependents first. Additional portal roles must be resolved before revocation. Inactive-to-active does not restore revoked credentials. Linked accounts cannot transfer branches through the employee form.
+- Portal invitations require `tenant.members.invite`. POST `/employees/:id/invite` to invite or resend. Invitations link membership atomically before mail delivery. Existing memberships cannot be silently adopted. An edit to a contact email leaves the login email unchanged.
+- `tenant.documents.read` permits list and file access. `manage` controls uploads, replacement and archive actions. `configure` controls tenant-wide masters. `confidential` additionally permits sensitive types. `verify` permits independent review. Uploaders and linked subjects cannot verify their own files.
+- GET `/documents` for organization documents or pass `employeeId`. POST `/documents/categories` or `/documents/types` with an optional ID for master changes. Deactivate masters to retain references. POST multipart `/documents` with file, type, owner and optional date or branch values. Use `documentId` for replacement. POST `/documents/:id/decision` with the latest version ID for verification or archival. GET `/documents/:id/versions/:version` with optional `preview=1` for PDF and images. Visibility is fixed at creation. Restricted organization writes require access to every selected branch.
+- Missing mandatory files are checked per visible owner. Rejected or archived files do not count. Expiry is flagged separately within 30 days. No scheduled jobs run.
+
+Use `pnpm exec vitest run --pool=threads` and `pnpm exec vitest run --config vitest.config.e2e.ts --pool=threads` on hosts with restricted child processes. Integration tests use the isolated test database and existing in-memory mail fixture.

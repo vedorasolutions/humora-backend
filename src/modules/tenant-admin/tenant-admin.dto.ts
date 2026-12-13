@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   ArrayMinSize,
   ArrayUnique,
@@ -30,12 +31,24 @@ export class CreateInvitationDto {
 }
 
 export class CreateBranchDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  address?: string;
+
+  @IsOptional()
+  @IsIn(['ACTIVE', 'INACTIVE'])
+  status?: 'ACTIVE' | 'INACTIVE';
+
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
   @IsString()
   @Matches(/^[A-Z0-9][A-Z0-9_-]{0,63}$/)
   code!: string;
 
   @IsString()
-  @MinLength(1)
+  @Matches(/\S/, { message: 'Branch name is required.' })
   @MaxLength(160)
   name!: string;
 }

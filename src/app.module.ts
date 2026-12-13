@@ -1,3 +1,4 @@
+import { OrganizationModule } from './modules/organization/organization.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
@@ -44,6 +45,7 @@ import { PlatformAdminModule } from './modules/platform-admin/platform-admin.mod
     RedisModule,
     AuthModule,
     TenantAdminModule,
+    OrganizationModule,
     PlatformAdminModule,
     HealthModule,
   ],

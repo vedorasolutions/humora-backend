@@ -27,6 +27,7 @@ import { registerAuthHandler } from '../src/auth/auth-handler.js';
 import { MailService } from '../src/auth/mail.service.js';
 import { PermissionGuard } from '../src/auth/permission.guard.js';
 import { RequireTenantPermission } from '../src/auth/permission.decorator.js';
+import { verifyOrganization } from './organization-checks.js';
 import { DatabaseService } from '../src/database/database.service.js';
 
 const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
@@ -714,6 +715,14 @@ describe('Tenant-bound Better Auth OTP', () => {
       activeTenantSlug,
     );
     const managerCookie = sessionCookieHeader(managerSignIn);
+    await request(app!.getHttpServer())
+      .get('/api/v1/organization/departments')
+      .set('Cookie', managerCookie)
+      .expect(403);
+    await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/branches/manage')
+      .set('Cookie', managerCookie)
+      .expect(403);
     const managerBranches = await request(app!.getHttpServer())
       .get('/api/v1/tenant-admin/branches')
       .set('Cookie', managerCookie)
@@ -948,6 +957,14 @@ describe('Tenant-bound Better Auth OTP', () => {
       initialAdminToken,
     );
     const initialAdminCookie = sessionCookieHeader(initialAdminSignIn);
+    await verifyOrganization(
+      app!.getHttpServer(),
+      initialAdminCookie,
+      app!.get(DatabaseService),
+      noAdminTenantId,
+      activeTenantId,
+      activeBranchId,
+    );
     const initialAdminSession = await request(app!.getHttpServer())
       .get('/api/v1/auth/get-session')
       .set('Cookie', initialAdminCookie)

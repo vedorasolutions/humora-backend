@@ -379,34 +379,79 @@ export class TenantAdminService {
     });
   }
 
-  async createBranch(
+  listManagedBranches({ tenantId }: TenantAuthenticatedContext) {
+    return this.database.withTenant(tenantId, (tx) =>
+      tx.branch.findMany({ where: { tenantId }, orderBy: { name: 'asc' } }),
+    );
+  }
+
+  createBranch(principal: TenantAuthenticatedContext, input: CreateBranchDto) {
+    return this.changeBranch(principal, undefined, input);
+  }
+
+  async changeBranch(
     principal: TenantAuthenticatedContext,
-    input: CreateBranchDto,
+    id: string | undefined,
+    input?: CreateBranchDto,
   ) {
+    const { tenantId } = principal;
     try {
-      return await this.database.withTenant(
-        principal.tenantId,
-        async (transaction) => {
-          const branch = await transaction.branch.create({
-            data: {
-              tenantId: principal.tenantId,
-              code: input.code,
-              name: input.name.trim(),
+      return await this.database.withTenant(tenantId, async (tx) => {
+        if (id && (!input || input.status === 'INACTIVE')) {
+          await tx.$queryRaw`SELECT id FROM branches WHERE tenant_id=${tenantId}::uuid AND id=${id}::uuid FOR UPDATE`;
+          const existing = await tx.branch.findUniqueOrThrow({
+            where: { id, tenantId },
+            select: {
+              _count: {
+                select: {
+                  memberships: true,
+                  holidayAssignments: true,
+                  weeklyOffs: true,
+                },
+              },
             },
-            select: { id: true, code: true, name: true, status: true },
           });
-          await this.writeAuditEvent(
-            transaction,
-            principal,
-            'tenant.branches.created',
-            'branch',
-            branch.id,
-          );
-          return branch;
-        },
-      );
+          if (Object.values(existing._count).some((n) => n > 0))
+            throw new ConflictException(
+              'This branch is assigned to members, holidays or weekly offs. Remove those references first.',
+            );
+        }
+        let branch;
+        if (input) {
+          const data = {
+            name: input.name.trim().replace(/\s+/g, ' '),
+            code: input.code,
+            address: input.address?.trim() || null,
+            status: input.status ?? undefined,
+          };
+          branch = id
+            ? await tx.branch.update({ where: { id, tenantId }, data })
+            : await tx.branch.create({ data: { tenantId, ...data } });
+        } else {
+          if (!id) throw new BadRequestException('A branch ID is required.');
+          branch = await tx.branch.delete({ where: { id, tenantId } });
+        }
+        const action = !input ? 'deleted' : id ? 'updated' : 'created';
+        await this.writeAuditEvent(
+          tx,
+          principal,
+          'tenant.branches.' + action,
+          'branch',
+          branch.id,
+        );
+        return branch;
+      });
     } catch (error) {
-      this.throwKnownConflict(error);
+      if (isPrismaUniqueViolation(error))
+        throw new ConflictException(
+          'A branch with this name or code already exists.',
+        );
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2025')
+          throw new NotFoundException('Branch not found.');
+        if (error.code === 'P2003')
+          throw new ConflictException('This branch is still in use.');
+      }
       throw error;
     }
   }
@@ -832,14 +877,11 @@ export class TenantAdminService {
     branchIds: string[],
   ): Promise<void> {
     const permissions = await this.getPermissions(principal);
-    const branches = await transaction.branch.findMany({
-      where: {
-        tenantId: principal.tenantId,
-        id: { in: branchIds },
-        status: BranchStatus.ACTIVE,
-      },
-      select: { id: true },
-    });
+    // Hold active branch rows through assignment so deactivation cannot race this write.
+    const branches = await transaction.$queryRaw<{ id: string }[]>`
+      SELECT id FROM branches WHERE tenant_id=${principal.tenantId}::uuid
+      AND id=ANY(${branchIds}::uuid[]) AND status='ACTIVE' FOR SHARE
+    `;
     if (branches.length !== branchIds.length) {
       throw new BadRequestException(
         'One or more branches are unavailable in this tenant.',

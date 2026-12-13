@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -161,6 +162,31 @@ export class TenantAdminController {
     @Body() input: CreateBranchDto,
   ) {
     return this.service.createBranch(getPrincipal(request), input);
+  }
+
+  @Get('branches/manage')
+  @RequireTenantPermission('tenant.branches.manage')
+  manageBranches(@Req() request: AuthenticatedRequest) {
+    return this.service.listManagedBranches(getPrincipal(request));
+  }
+
+  @Put('branches/:id')
+  @RequireTenantPermission('tenant.branches.manage')
+  updateBranch(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: CreateBranchDto,
+  ) {
+    return this.service.changeBranch(getPrincipal(request), id, input);
+  }
+
+  @Delete('branches/:id')
+  @RequireTenantPermission('tenant.branches.manage')
+  deleteBranch(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.changeBranch(getPrincipal(request), id);
   }
 
   @Get('roles')

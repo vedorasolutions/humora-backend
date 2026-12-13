@@ -147,6 +147,14 @@ model Tenant {
   status            TenantStatus       @default(PROVISIONING)
   createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  departments       Department[]
+  designations      Designation[]
+  grades            Grade[]
+  employmentTypes   EmploymentType[]
+  banks             Bank[]
+  shifts            Shift[]
+  holidays          Holiday[]
+  weeklyOffs        WeeklyOff[]
   profile           TenantProfile?
   settings          TenantSetting[]
   branches          Branch[]
@@ -160,14 +168,18 @@ model Tenant {
 }
 
 model TenantProfile {
-  tenantId    String   @id @map("tenant_id") @db.Uuid
-  displayName String   @map("display_name") @db.VarChar(160)
-  legalName   String?  @map("legal_name") @db.VarChar(200)
-  locale      String   @default("en") @db.VarChar(16)
-  timeZone    String   @default("UTC") @map("time_zone") @db.VarChar(64)
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  contactEmail  String?  @map("contact_email") @db.VarChar(320)
+  contactNumber String?  @map("contact_number") @db.VarChar(32)
+  address       String?  @db.VarChar(500)
+  website       String?  @db.VarChar(300)
+  tenantId      String   @id @map("tenant_id") @db.Uuid
+  displayName   String   @map("display_name") @db.VarChar(160)
+  legalName     String?  @map("legal_name") @db.VarChar(200)
+  locale        String   @default("en") @db.VarChar(16)
+  timeZone      String   @default("UTC") @map("time_zone") @db.VarChar(64)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@map("tenant_profiles")
 }
@@ -185,15 +197,18 @@ model TenantSetting {
 }
 
 model Branch {
-  id          String                   @id @default(uuid()) @db.Uuid
-  tenantId    String                   @map("tenant_id") @db.Uuid
-  code        String                   @db.VarChar(64)
-  name        String                   @db.VarChar(160)
-  status      BranchStatus             @default(ACTIVE)
-  createdAt   DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant      Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  memberships TenantMembershipBranch[]
+  address            String?                  @db.VarChar(500)
+  holidayAssignments HolidayBranch[]
+  weeklyOffs         WeeklyOff[]
+  id                 String                   @id @default(uuid()) @db.Uuid
+  tenantId           String                   @map("tenant_id") @db.Uuid
+  code               String                   @db.VarChar(64)
+  name               String                   @db.VarChar(160)
+  status             BranchStatus             @default(ACTIVE)
+  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  memberships        TenantMembershipBranch[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -410,4 +425,144 @@ model SystemAuditEvent {
   @@index([targetTenantId, createdAt])
   @@index([actorUserId, createdAt])
   @@map("system_audit_events")
+}
+
+model Department {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  name        String   @db.Citext
+  code        String   @db.VarChar(64)
+  active      Boolean  @default(true)
+  description String?  @db.VarChar(500)
+
+  @@unique([tenantId, name])
+  @@unique([tenantId, code])
+  @@map("departments")
+}
+
+model Designation {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  name        String   @db.Citext
+  code        String   @db.VarChar(64)
+  active      Boolean  @default(true)
+  description String?  @db.VarChar(500)
+
+  @@unique([tenantId, name])
+  @@unique([tenantId, code])
+  @@map("designations")
+}
+
+model Grade {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  name        String   @db.Citext
+  code        String   @db.VarChar(64)
+  active      Boolean  @default(true)
+  description String?  @db.VarChar(500)
+
+  @@unique([tenantId, name])
+  @@unique([tenantId, code])
+  @@map("grades")
+}
+
+model EmploymentType {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  name        String   @db.Citext
+  code        String?  @db.VarChar(64)
+  active      Boolean  @default(true)
+  description String?  @db.VarChar(500)
+
+  @@unique([tenantId, name])
+  @@unique([tenantId, code])
+  @@map("employment_types")
+}
+
+model Bank {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  name      String   @db.Citext
+  code      String?  @db.VarChar(64)
+  active    Boolean  @default(true)
+
+  @@unique([tenantId, name])
+  @@unique([tenantId, code])
+  @@map("banks")
+}
+
+model Shift {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  name        String   @db.Citext
+  code        String   @db.VarChar(64)
+  active      Boolean  @default(true)
+  description String?  @db.VarChar(500)
+  startTime   String   @map("start_time") @db.VarChar(5)
+  endTime     String   @map("end_time") @db.VarChar(5)
+
+  @@unique([tenantId, name])
+  @@unique([tenantId, code])
+  @@map("shifts")
+}
+
+model Holiday {
+  id          String          @id @default(uuid()) @db.Uuid
+  tenantId    String          @map("tenant_id") @db.Uuid
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  name        String          @db.VarChar(160)
+  date        DateTime        @db.Date
+  description String?         @db.VarChar(500)
+  allBranches Boolean         @map("all_branches")
+  branches    HolidayBranch[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, date])
+  @@map("holidays")
+}
+
+model HolidayBranch {
+  tenantId  String  @map("tenant_id") @db.Uuid
+  holidayId String  @map("holiday_id") @db.Uuid
+  branchId  String  @map("branch_id") @db.Uuid
+  holiday   Holiday @relation(fields: [tenantId, holidayId], references: [tenantId, id], onDelete: Cascade)
+  branch    Branch  @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, holidayId, branchId])
+  @@index([tenantId, branchId])
+  @@map("holiday_branches")
+}
+
+model WeeklyOff {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  branchId  String?  @map("branch_id") @db.Uuid
+  branch    Branch?  @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  days      Int[]
+
+  @@unique([tenantId, branchId])
+  @@map("weekly_offs")
 }

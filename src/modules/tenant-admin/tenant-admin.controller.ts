@@ -31,7 +31,9 @@ import {
 } from './tenant-admin.dto.js';
 import { TenantAdminService } from './tenant-admin.service.js';
 
-function getPrincipal(request: AuthenticatedRequest): TenantAuthenticatedContext {
+function getPrincipal(
+  request: AuthenticatedRequest,
+): TenantAuthenticatedContext {
   if (!request.authContext) {
     throw new UnauthorizedException();
   }
@@ -46,6 +48,14 @@ function getPrincipal(request: AuthenticatedRequest): TenantAuthenticatedContext
 @UseGuards(AuthGuard, PermissionGuard)
 export class TenantAdminController {
   constructor(private readonly service: TenantAdminService) {}
+
+  @Get('context')
+  @ApiOperation({
+    summary: 'Get the current company and membership permissions',
+  })
+  context(@Req() request: AuthenticatedRequest) {
+    return this.service.context(getPrincipal(request));
+  }
 
   @Get('members')
   @RequireTenantPermission('tenant.members.read')

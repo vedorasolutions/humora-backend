@@ -721,6 +721,16 @@ describe('Tenant-bound Better Auth OTP', () => {
     expect(
       managerBranches.body.map((branch: { id: string }) => branch.id),
     ).toEqual([managerBranchId]);
+    const workspace = await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/context')
+      .set('Cookie', managerCookie)
+      .expect(200);
+    expect(workspace.body).toMatchObject({
+      companyName: expect.any(String),
+      permissions: expect.arrayContaining(['tenant.members.read']),
+    });
+    expect(workspace.body.permissions).not.toContain('tenant.members.read_all');
+
     const managerMembers = await request(app!.getHttpServer())
       .get('/api/v1/tenant-admin/members')
       .set('Cookie', managerCookie)

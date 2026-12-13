@@ -43,6 +43,19 @@ export class TenantAdminService {
     private readonly mail: MailService,
   ) {}
 
+  async context(principal: TenantAuthenticatedContext) {
+    const [company, permissions] = await Promise.all([
+      this.database.withTenant(principal.tenantId, (transaction) =>
+        transaction.tenant.findUniqueOrThrow({
+          where: { id: principal.tenantId },
+          select: { name: true },
+        }),
+      ),
+      this.getPermissions(principal),
+    ]);
+    return { companyName: company.name, permissions: [...permissions] };
+  }
+
   async listMembers(principal: TenantAuthenticatedContext) {
     const permissions = await this.getPermissions(principal);
     const memberships = await this.database.withTenant(

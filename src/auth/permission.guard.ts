@@ -35,22 +35,32 @@ export class PermissionGuard implements CanActivate {
       throw new UnauthorizedException();
     }
 
-    const result =
-      requirement.scope === 'tenant'
-        ? await this.database.$queryRaw<{ allowed: boolean }[]>`
-            SELECT humora_app.has_tenant_permission(
-              ${principal.tenantId}::uuid,
-              ${principal.membershipId},
-              ${requirement.code}
-            ) AS allowed
-          `
-        : await this.database.$queryRaw<{ allowed: boolean }[]>`
-            SELECT humora_app.has_system_permission(
-              ${principal.userId},
-              ${requirement.code}
-            ) AS allowed
-          `;
+    if (requirement.scope === 'tenant') {
+      if (principal.scope !== 'TENANT') {
+        throw new ForbiddenException('Insufficient permissions.');
+      }
+      const result = await this.database.$queryRaw<{ allowed: boolean }[]>`
+        SELECT humora_app.has_tenant_permission(
+          ${principal.tenantId}::uuid,
+          ${principal.membershipId},
+          ${requirement.code}
+        ) AS allowed
+      `;
+      if (result[0]?.allowed !== true) {
+        throw new ForbiddenException('Insufficient permissions.');
+      }
+      return true;
+    }
 
+    if (principal.scope !== 'PLATFORM') {
+      throw new ForbiddenException('Insufficient permissions.');
+    }
+    const result = await this.database.$queryRaw<{ allowed: boolean }[]>`
+      SELECT humora_app.has_system_permission(
+        ${principal.userId},
+        ${requirement.code}
+      ) AS allowed
+    `;
     if (result[0]?.allowed !== true) {
       throw new ForbiddenException('Insufficient permissions.');
     }

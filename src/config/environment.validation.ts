@@ -1,7 +1,10 @@
 import { plainToInstance } from 'class-transformer';
 import {
+  IsBoolean,
+  IsEmail,
   IsIn,
   IsInt,
+  IsOptional,
   IsString,
   IsUrl,
   Max,
@@ -42,15 +45,59 @@ export class EnvironmentVariables {
   @IsInt()
   @Min(1)
   @Max(65535)
-  SMTP_PORT = 1025;
+  SMTP_PORT = 587;
+
+  @IsBoolean()
+  SMTP_SECURE = false;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  SMTP_USER?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  SMTP_PASSWORD?: string;
 
   @IsString()
   @MinLength(3)
   SMTP_FROM!: string;
 
+  @IsOptional()
+  @IsEmail()
+  SUPER_ADMIN_EMAIL?: string;
+
   @IsString()
   @MinLength(1)
   CORS_ORIGINS = 'http://localhost:3000';
+}
+
+function parseOptionalString(value: unknown): unknown {
+  if (typeof value !== 'string') {
+    return value;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseBoolean(value: unknown, fallback: boolean): unknown {
+  if (value === undefined || value === '') {
+    return fallback;
+  }
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true') {
+      return true;
+    }
+    if (normalized === 'false') {
+      return false;
+    }
+  }
+  return value;
 }
 
 export function validateEnvironment(
@@ -63,6 +110,10 @@ export function validateEnvironment(
       typeof config.SMTP_PORT === 'string'
         ? Number(config.SMTP_PORT)
         : config.SMTP_PORT,
+    SMTP_SECURE: parseBoolean(config.SMTP_SECURE, false),
+    SMTP_USER: parseOptionalString(config.SMTP_USER),
+    SMTP_PASSWORD: parseOptionalString(config.SMTP_PASSWORD),
+    SUPER_ADMIN_EMAIL: parseOptionalString(config.SUPER_ADMIN_EMAIL),
   };
   const environment = plainToInstance(EnvironmentVariables, parsedConfig, {
     enableImplicitConversion: false,
@@ -74,6 +125,12 @@ export function validateEnvironment(
   if (errors.length > 0) {
     const invalidNames = errors.map((error) => error.property).join(', ');
     throw new Error(`Invalid environment configuration: ${invalidNames}`);
+  }
+
+  if (Boolean(environment.SMTP_USER) !== Boolean(environment.SMTP_PASSWORD)) {
+    throw new Error(
+      'SMTP_USER and SMTP_PASSWORD must both be set when SMTP authentication is configured.',
+    );
   }
 
   if (

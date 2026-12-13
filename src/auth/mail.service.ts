@@ -11,6 +11,9 @@ export class MailService implements OnModuleDestroy {
 
   constructor(config: ConfigService<EnvironmentVariables, true>) {
     const port = config.get('SMTP_PORT', { infer: true });
+    const secure = config.get('SMTP_SECURE', { infer: true });
+    const user = config.get('SMTP_USER', { infer: true });
+    const pass = config.get('SMTP_PASSWORD', { infer: true });
     this.from = config.get('SMTP_FROM', { infer: true });
     this.frontendOrigin = config
       .get('CORS_ORIGINS', { infer: true })
@@ -19,10 +22,12 @@ export class MailService implements OnModuleDestroy {
     this.transporter = createTransport({
       host: config.get('SMTP_HOST', { infer: true }),
       port,
-      secure: port === 465,
-      connectionTimeout: 5_000,
-      greetingTimeout: 5_000,
-      socketTimeout: 5_000,
+      secure,
+      requireTLS: !secure && Boolean(user && pass),
+      ...(user && pass ? { auth: { user, pass } } : {}),
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 10_000,
     });
   }
 

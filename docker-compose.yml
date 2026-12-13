@@ -34,13 +34,6 @@ services:
       retries: 12
       start_period: 5s
 
-  mailpit:
-    image: axllent/mailpit:v1.27.8
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${SMTP_PORT:-1025}:1025"
-      - "127.0.0.1:${MAILPIT_WEB_PORT:-8025}:8025"
-
 volumes:
   postgres_data:
     name: humora_postgres_data

@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -15,7 +14,12 @@ import {
 } from '@prisma/client';
 import { AuthDatabaseService } from '../../database/auth-database.service.js';
 import { DatabaseService } from '../../database/database.service.js';
-import type { AuthenticatedContext } from '../../auth/auth-context.js';
+import type { TenantAuthenticatedContext } from '../../auth/auth-context.js';
+import {
+  createInvitationToken,
+  findOrCreateUser,
+  isPrismaUniqueViolation,
+} from '../../auth/auth.helpers.js';
 import { MailService } from '../../auth/mail.service.js';
 import type {
   AssignMembershipRolesDto,
@@ -26,8 +30,6 @@ import type {
   UpdateMembershipStatusDto,
   UpdateRolePermissionsDto,
 } from './tenant-admin.dto.js';
-
-const invitationLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
 interface TenantPermission {
   code: string;
@@ -41,7 +43,7 @@ export class TenantAdminService {
     private readonly mail: MailService,
   ) {}
 
-  async listMembers(principal: AuthenticatedContext) {
+  async listMembers(principal: TenantAuthenticatedContext) {
     const permissions = await this.getPermissions(principal);
     const memberships = await this.database.withTenant(
       principal.tenantId,
@@ -103,7 +105,7 @@ export class TenantAdminService {
     });
   }
 
-  async listInvitations(principal: AuthenticatedContext) {
+  async listInvitations(principal: TenantAuthenticatedContext) {
     const permissions = await this.getPermissions(principal);
     return this.database.withTenant(principal.tenantId, async (transaction) => {
       const branchIds = this.canReadAllBranches(permissions)
@@ -141,14 +143,12 @@ export class TenantAdminService {
   }
 
   async createInvitation(
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     input: CreateInvitationDto,
   ) {
     const email = input.email.trim().toLowerCase();
-    const user = await this.findOrCreateUser(email, input.name.trim());
-    const rawToken = randomBytes(32).toString('base64url');
-    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-    const expiresAt = new Date(Date.now() + invitationLifetimeMs);
+    const user = await findOrCreateUser(this.authDatabase, email, input.name);
+    const { rawToken, tokenHash, expiresAt } = createInvitationToken();
     const invitation = await this.database.withTenant(
       principal.tenantId,
       async (transaction) => {
@@ -231,17 +231,14 @@ export class TenantAdminService {
           throw new NotFoundException('Tenant not found.');
         }
 
-        await transaction.tenantAuditEvent.create({
-          data: {
-            tenantId: principal.tenantId,
-            actorMembershipId: principal.membershipId,
-            actorUserId: principal.userId,
-            action: 'tenant.members.invited',
-            targetType: 'membership',
-            targetId: membership.id,
-            metadata: { branchCount: input.branchIds.length },
-          },
-        });
+        await this.writeAuditEvent(
+          transaction,
+          principal,
+          'tenant.members.invited',
+          'membership',
+          membership.id,
+          { branchCount: input.branchIds.length },
+        );
 
         return {
           id: createdInvitation.id,
@@ -263,13 +260,11 @@ export class TenantAdminService {
   }
 
   async resendInvitation(
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     invitationId: string,
   ) {
     const permissions = await this.getPermissions(principal);
-    const rawToken = randomBytes(32).toString('base64url');
-    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-    const expiresAt = new Date(Date.now() + invitationLifetimeMs);
+    const { rawToken, tokenHash, expiresAt } = createInvitationToken();
     const invitation = await this.database.withTenant(
       principal.tenantId,
       async (transaction) => {
@@ -310,7 +305,7 @@ export class TenantAdminService {
   }
 
   async revokeInvitation(
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     invitationId: string,
   ) {
     const permissions = await this.getPermissions(principal);
@@ -349,7 +344,7 @@ export class TenantAdminService {
     });
   }
 
-  async listBranches(principal: AuthenticatedContext) {
+  async listBranches(principal: TenantAuthenticatedContext) {
     const permissions = await this.getPermissions(principal);
     return this.database.withTenant(principal.tenantId, async (transaction) => {
       const branchIds = this.canReadAllBranches(permissions)
@@ -371,7 +366,10 @@ export class TenantAdminService {
     });
   }
 
-  async createBranch(principal: AuthenticatedContext, input: CreateBranchDto) {
+  async createBranch(
+    principal: TenantAuthenticatedContext,
+    input: CreateBranchDto,
+  ) {
     try {
       return await this.database.withTenant(
         principal.tenantId,
@@ -400,7 +398,7 @@ export class TenantAdminService {
     }
   }
 
-  async listRoles(principal: AuthenticatedContext) {
+  async listRoles(principal: TenantAuthenticatedContext) {
     return this.database.withTenant(principal.tenantId, (transaction) =>
       transaction.tenantRole.findMany({
         where: { tenantId: principal.tenantId },
@@ -433,7 +431,10 @@ export class TenantAdminService {
     });
   }
 
-  async createRole(principal: AuthenticatedContext, input: CreateRoleDto) {
+  async createRole(
+    principal: TenantAuthenticatedContext,
+    input: CreateRoleDto,
+  ) {
     const permissions = await this.getPermissions(principal);
     this.assertAssignablePermissions(input.permissionCodes, permissions);
     try {
@@ -481,7 +482,7 @@ export class TenantAdminService {
   }
 
   async updateRolePermissions(
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     roleId: string,
     input: UpdateRolePermissionsDto,
   ) {
@@ -534,7 +535,7 @@ export class TenantAdminService {
   }
 
   async assignMembershipRoles(
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     membershipId: string,
     input: AssignMembershipRolesDto,
   ) {
@@ -592,7 +593,7 @@ export class TenantAdminService {
   }
 
   async updateMembershipBranches(
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     membershipId: string,
     input: UpdateMembershipBranchesDto,
   ) {
@@ -636,7 +637,7 @@ export class TenantAdminService {
   }
 
   async updateMembershipStatus(
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     membershipId: string,
     input: UpdateMembershipStatusDto,
   ) {
@@ -735,37 +736,8 @@ export class TenantAdminService {
     return updated;
   }
 
-  private async findOrCreateUser(email: string, name: string) {
-    const existing = await this.authDatabase.user.findUnique({
-      where: { email },
-      select: { id: true },
-    });
-    if (existing) {
-      return existing;
-    }
-
-    try {
-      const created = await this.authDatabase.user.create({
-        data: { email, name, emailVerified: false },
-        select: { id: true },
-      });
-      return created;
-    } catch (error) {
-      if (this.isUniqueViolation(error)) {
-        const racedUser = await this.authDatabase.user.findUnique({
-          where: { email },
-          select: { id: true },
-        });
-        if (racedUser) {
-          return racedUser;
-        }
-      }
-      throw error;
-    }
-  }
-
   private async getPermissions(
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
   ): Promise<Set<string>> {
     const rows = await this.authDatabase.$queryRaw<TenantPermission[]>`
       SELECT permission.code
@@ -782,7 +754,7 @@ export class TenantAdminService {
 
   private async getAccessibleBranchIds(
     transaction: Prisma.TransactionClient,
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
   ): Promise<string[]> {
     const assignments = await transaction.tenantMembershipBranch.findMany({
       where: {
@@ -797,7 +769,7 @@ export class TenantAdminService {
 
   private async findAccessibleInvitation(
     transaction: Prisma.TransactionClient,
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     invitationId: string,
     permissions: Set<string>,
   ) {
@@ -843,7 +815,7 @@ export class TenantAdminService {
 
   private async assertBranchesAvailable(
     transaction: Prisma.TransactionClient,
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     branchIds: string[],
   ): Promise<void> {
     const permissions = await this.getPermissions(principal);
@@ -876,7 +848,7 @@ export class TenantAdminService {
 
   private async findManageableMembership(
     transaction: Prisma.TransactionClient,
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     membershipId: string,
     permissions: Set<string>,
   ) {
@@ -942,7 +914,7 @@ export class TenantAdminService {
 
   private async writeAuditEvent(
     transaction: Prisma.TransactionClient,
-    principal: AuthenticatedContext,
+    principal: TenantAuthenticatedContext,
     action: string,
     targetType: string,
     targetId: string,
@@ -961,15 +933,8 @@ export class TenantAdminService {
     });
   }
 
-  private isUniqueViolation(error: unknown): boolean {
-    return (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2002'
-    );
-  }
-
   private throwKnownConflict(error: unknown): void {
-    if (this.isUniqueViolation(error)) {
+    if (isPrismaUniqueViolation(error)) {
       throw new ConflictException('A record with the same identifier exists.');
     }
   }

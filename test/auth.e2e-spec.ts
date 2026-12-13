@@ -17,12 +17,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import type { AuthenticatedRequest } from '../src/auth/auth-context.js';
 import { AuthGuard } from '../src/auth/auth.guard.js';
 import { AuthModule } from '../src/auth/auth.module.js';
 import { AuthService } from '../src/auth/auth.service.js';
 import { registerAuthHandler } from '../src/auth/auth-handler.js';
+import { MailService } from '../src/auth/mail.service.js';
 import { PermissionGuard } from '../src/auth/permission.guard.js';
 import { RequireTenantPermission } from '../src/auth/permission.decorator.js';
 import { DatabaseService } from '../src/database/database.service.js';
@@ -101,9 +103,26 @@ class AuthTestController {
 })
 class AuthTestModule {}
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
+const sentOtpEmails: Array<{ email: string; otp: string }> = [];
+const sentInvitations: Array<{
+  email: string;
+  tenantSlug: string;
+  invitationToken: string;
+}> = [];
+const mockMailService = {
+  sendSignInCode: vi.fn(async (email: string, otp: string) => {
+    sentOtpEmails.push({ email: email.toLowerCase(), otp });
+  }),
+  sendInvitation: vi.fn(
+    async (email: string, tenantSlug: string, token: string) => {
+      sentInvitations.push({
+        email: email.toLowerCase(),
+        tenantSlug,
+        invitationToken: token,
+      });
+    },
+  ),
+};
 
 async function seedFixtures(): Promise<void> {
   if (!migrationPool) {
@@ -271,85 +290,26 @@ async function seedFixtures(): Promise<void> {
   }
 }
 
-async function mailpitMessages(): Promise<Array<{ id: string; to: string }>> {
-  const response = await fetch(
-    'http://localhost:8025/api/v1/messages?limit=50',
-  );
-  if (!response.ok) {
-    throw new Error('Unable to retrieve test mail from Mailpit.');
-  }
-  const payload: unknown = await response.json();
-  if (!isRecord(payload) || !Array.isArray(payload.messages)) {
-    throw new Error('Mailpit returned an invalid message list.');
-  }
-  return payload.messages.flatMap((message) => {
-    if (!isRecord(message) || typeof message.ID !== 'string') {
-      return [];
-    }
-    return [{ id: message.ID, to: JSON.stringify(message.To ?? '') }];
-  });
-}
-
 async function readOtp(email: string): Promise<string> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const messages = await mailpitMessages();
-    const messagesForRecipient = messages.filter((candidate) =>
-      candidate.to.toLowerCase().includes(email.toLowerCase()),
-    );
-    for (const message of messagesForRecipient) {
-      const response = await fetch(
-        `http://localhost:8025/api/v1/message/${encodeURIComponent(message.id)}`,
-      );
-      if (!response.ok) {
-        throw new Error('Unable to retrieve the test OTP message.');
-      }
-      const payload: unknown = await response.json();
-      const text = JSON.stringify(payload);
-      const code = text.match(/HUMORA sign-in code is (\d{6})/i)?.[1];
-      if (code) {
-        return code;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  const normalizedEmail = email.toLowerCase();
+  const match = [...sentOtpEmails]
+    .reverse()
+    .find((entry) => entry.email === normalizedEmail);
+  if (!match) {
+    throw new Error(`No test OTP email was captured for ${email}.`);
   }
-  throw new Error('Timed out waiting for the test OTP email.');
+  return match.otp;
 }
 
 async function readInvitationToken(email: string): Promise<string> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const messages = await mailpitMessages();
-    for (const message of messages.filter((candidate) =>
-      candidate.to.toLowerCase().includes(email.toLowerCase()),
-    )) {
-      const response = await fetch(
-        `http://localhost:8025/api/v1/message/${encodeURIComponent(message.id)}`,
-      );
-      if (!response.ok) {
-        throw new Error('Unable to retrieve the test invitation message.');
-      }
-      const payload: unknown = await response.json();
-      const token = JSON.stringify(payload).match(
-        /#invitationToken=([A-Za-z0-9_-]+)/,
-      )?.[1];
-      if (token) {
-        return token;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  const normalizedEmail = email.toLowerCase();
+  const match = [...sentInvitations]
+    .reverse()
+    .find((entry) => entry.email === normalizedEmail);
+  if (!match) {
+    throw new Error(`No test invitation email was captured for ${email}.`);
   }
-  throw new Error('Timed out waiting for the test invitation email.');
-}
-
-async function removeMailpitMessages(emails: string[]): Promise<void> {
-  const messages = await mailpitMessages();
-  for (const message of messages) {
-    if (emails.some((email) => message.to.toLowerCase().includes(email))) {
-      await fetch(
-        `http://localhost:8025/api/v1/message/${encodeURIComponent(message.id)}`,
-        { method: 'DELETE' },
-      );
-    }
-  }
+  return match.invitationToken;
 }
 
 async function requestOtp(
@@ -414,7 +374,10 @@ beforeAll(async () => {
   });
   const moduleFixture: TestingModule = await Test.createTestingModule({
     imports: [AppModule, AuthTestModule],
-  }).compile();
+  })
+    .overrideProvider(MailService)
+    .useValue(mockMailService)
+    .compile();
   app = moduleFixture.createNestApplication({ bodyParser: false });
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
@@ -513,12 +476,6 @@ afterAll(async () => {
       await migrationPool.end();
     }
   }
-  await removeMailpitMessages([
-    activeEmail,
-    invitedEmail,
-    managerEmail,
-    issuedEmail,
-  ]);
 });
 
 describe('Tenant-bound Better Auth OTP', () => {

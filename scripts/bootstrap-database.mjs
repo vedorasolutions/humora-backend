@@ -274,11 +274,15 @@ async function bootstrap() {
     REDIS_URL: composeEnvironment.REDIS_URL ?? 'redis://localhost:6379',
     BETTER_AUTH_SECRET: randomBytes(32).toString('base64url'),
     BETTER_AUTH_URL: 'http://localhost:4000',
-    SMTP_HOST: composeEnvironment.SMTP_HOST ?? 'localhost',
-    SMTP_PORT: composeEnvironment.SMTP_PORT ?? '1025',
+    SMTP_HOST: composeEnvironment.SMTP_HOST ?? 'smtp.gmail.com',
+    SMTP_PORT: composeEnvironment.SMTP_PORT ?? '587',
+    SMTP_SECURE: composeEnvironment.SMTP_SECURE ?? 'false',
+    SMTP_USER: composeEnvironment.SMTP_USER ?? '',
+    SMTP_PASSWORD: composeEnvironment.SMTP_PASSWORD ?? '',
     SMTP_FROM:
       composeEnvironment.SMTP_FROM ??
       'HUMORA HRMS <no-reply@humora.local>',
+    SUPER_ADMIN_EMAIL: composeEnvironment.SUPER_ADMIN_EMAIL ?? '',
   };
   if (!existsSync(runtimeEnvironmentPath)) {
     await writeEnvironment(runtimeEnvironmentPath, runtimeSettings);
@@ -301,11 +305,12 @@ async function bootstrap() {
     REDIS_URL: composeEnvironment.REDIS_URL ?? 'redis://localhost:6379',
     BETTER_AUTH_SECRET: randomBytes(32).toString('base64url'),
     BETTER_AUTH_URL: 'http://localhost:4000',
-    SMTP_HOST: composeEnvironment.SMTP_HOST ?? 'localhost',
-    SMTP_PORT: composeEnvironment.SMTP_PORT ?? '1025',
-    SMTP_FROM:
-      composeEnvironment.SMTP_FROM ??
-      'HUMORA HRMS <no-reply@humora.local>',
+    SMTP_HOST: 'localhost',
+    SMTP_PORT: '587',
+    SMTP_SECURE: 'false',
+    SMTP_USER: '',
+    SMTP_PASSWORD: '',
+    SMTP_FROM: 'HUMORA HRMS <no-reply@humora.local>',
   };
   if (!existsSync(testRuntimeEnvironmentPath)) {
     await writeEnvironment(testRuntimeEnvironmentPath, testRuntimeSettings);

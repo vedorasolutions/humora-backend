@@ -56,6 +56,13 @@ enum SystemAdministratorStatus {
   @@map("system_administrator_status")
 }
 
+enum SessionScope {
+  TENANT
+  PLATFORM
+
+  @@map("session_scope")
+}
+
 model User {
   id                     String                   @id @default(cuid()) @db.Text
   name                   String                   @db.Text
@@ -99,20 +106,21 @@ model Account {
 }
 
 model Session {
-  id                String           @id @default(cuid()) @db.Text
-  token             String           @unique @db.Text
-  expiresAt         DateTime         @map("expires_at") @db.Timestamptz(6)
-  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
-  ipAddress         String?          @map("ip_address") @db.VarChar(45)
-  userAgent         String?          @map("user_agent") @db.Text
-  userId            String           @map("user_id") @db.Text
-  tenantId          String           @map("tenant_id") @db.Uuid
-  membershipId      String           @map("membership_id") @db.Text
-  authVersion       Int              @default(1) @map("auth_version")
-  absoluteExpiresAt DateTime         @map("absolute_expires_at") @db.Timestamptz(6)
-  user              User             @relation(fields: [userId], references: [id], onDelete: Restrict)
-  membership        TenantMembership @relation("SessionMembership", fields: [tenantId, membershipId, userId], references: [tenantId, id, userId], onDelete: Restrict)
+  id                String            @id @default(cuid()) @db.Text
+  token             String            @unique @db.Text
+  expiresAt         DateTime          @map("expires_at") @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  ipAddress         String?           @map("ip_address") @db.VarChar(45)
+  userAgent         String?           @map("user_agent") @db.Text
+  userId            String            @map("user_id") @db.Text
+  scope             SessionScope      @default(TENANT)
+  tenantId          String?           @map("tenant_id") @db.Uuid
+  membershipId      String?           @map("membership_id") @db.Text
+  authVersion       Int               @default(1) @map("auth_version")
+  absoluteExpiresAt DateTime          @map("absolute_expires_at") @db.Timestamptz(6)
+  user              User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  membership        TenantMembership? @relation("SessionMembership", fields: [tenantId, membershipId, userId], references: [tenantId, id, userId], onDelete: Restrict)
 
   @@index([userId])
   @@index([tenantId, membershipId])

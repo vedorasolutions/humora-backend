@@ -23,6 +23,11 @@ interface TenantMembership {
   auth_version: number;
 }
 
+interface PlatformPrincipal {
+  user_id: string;
+  auth_version: number;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -36,6 +41,19 @@ function bodyString(
     return undefined;
   }
   return body[key];
+}
+
+function authScopeFromRequest(
+  context: AuthEndpointContext | null | undefined,
+): 'platform' | 'invalid' | undefined {
+  const scope = context?.request?.headers
+    .get('x-humora-auth-scope')
+    ?.trim()
+    .toLowerCase();
+  if (!scope) {
+    return undefined;
+  }
+  return scope === 'platform' ? 'platform' : 'invalid';
 }
 
 function tenantSlugFromRequest(
@@ -85,6 +103,30 @@ async function mayRequestOtp(
     WHERE user_id = ${user.id}
   `;
   return rows.length > 0;
+}
+
+async function mayRequestPlatformOtp(
+  database: PrismaClient,
+  email: string,
+): Promise<boolean> {
+  const rows = await database.$queryRaw<PlatformPrincipal[]>`
+    SELECT user_id, auth_version
+    FROM humora_app.resolve_platform_login_context(${email}::citext)
+  `;
+  return rows.length > 0;
+}
+
+async function resolvePlatformPrincipal(
+  database: PrismaClient,
+  userId: string,
+  email: string,
+): Promise<PlatformPrincipal | undefined> {
+  const rows = await database.$queryRaw<PlatformPrincipal[]>`
+    SELECT user_id, auth_version
+    FROM humora_app.resolve_platform_login_context(${email}::citext)
+    WHERE user_id = ${userId}
+  `;
+  return rows[0];
 }
 
 async function resolveSessionMembership(
@@ -161,8 +203,9 @@ export function createBetterAuth(
       expiresIn: 30 * 60,
       updateAge: 10 * 60,
       additionalFields: {
-        tenantId: { type: 'string', required: true, input: false },
-        membershipId: { type: 'string', required: true, input: false },
+        scope: { type: 'string', required: true, input: false },
+        tenantId: { type: 'string', required: false, input: false },
+        membershipId: { type: 'string', required: false, input: false },
         authVersion: { type: 'number', required: true, input: false },
         absoluteExpiresAt: { type: 'date', required: true, input: false },
       },
@@ -179,14 +222,31 @@ export function createBetterAuth(
           if (type !== 'sign-in') {
             return;
           }
+          const authScope = authScopeFromRequest(context);
           const tenantSlug = tenantSlugFromRequest(context);
+          const invitationToken = invitationTokenFromRequest(context);
+          if (authScope === 'invalid') {
+            return;
+          }
+          if (authScope === 'platform') {
+            if (
+              tenantSlug ||
+              invitationToken ||
+              !(await mayRequestPlatformOtp(database, email))
+            ) {
+              return;
+            }
+            await configuration.sendVerificationOTP(email, otp);
+            return;
+          }
+
           if (
             !tenantSlug ||
             !(await mayRequestOtp(
               database,
               email,
               tenantSlug,
-              invitationTokenFromRequest(context),
+              invitationToken,
             ))
           ) {
             return;
@@ -199,16 +259,9 @@ export function createBetterAuth(
       session: {
         create: {
           before: async (session, context) => {
+            const authScope = bodyString(context, 'authScope');
             const tenantSlug = bodyString(context, 'tenantSlug');
-            if (
-              !tenantSlug ||
-              !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(tenantSlug)
-            ) {
-              throw APIError.from('UNAUTHORIZED', {
-                code: 'UNAUTHORIZED',
-                message: 'Invalid sign-in details.',
-              });
-            }
+            const invitationToken = bodyString(context, 'invitationToken');
 
             const user = await database.user.findUnique({
               where: { id: session.userId },
@@ -221,11 +274,60 @@ export function createBetterAuth(
               });
             }
 
+            const absoluteExpiresAt = new Date(
+              Date.now() + 12 * 60 * 60 * 1000,
+            );
+            const expiresAt =
+              session.expiresAt > absoluteExpiresAt
+                ? absoluteExpiresAt
+                : session.expiresAt;
+
+            if (authScope === 'platform') {
+              if (tenantSlug || invitationToken) {
+                throw APIError.from('UNAUTHORIZED', {
+                  code: 'UNAUTHORIZED',
+                  message: 'Invalid sign-in details.',
+                });
+              }
+              const platformPrincipal = await resolvePlatformPrincipal(
+                database,
+                session.userId,
+                user.email,
+              );
+              if (!platformPrincipal) {
+                throw APIError.from('UNAUTHORIZED', {
+                  code: 'UNAUTHORIZED',
+                  message: 'Invalid sign-in details.',
+                });
+              }
+              return {
+                data: {
+                  scope: 'PLATFORM',
+                  tenantId: null,
+                  membershipId: null,
+                  authVersion: platformPrincipal.auth_version,
+                  absoluteExpiresAt,
+                  expiresAt,
+                },
+              };
+            }
+
+            if (
+              authScope !== undefined ||
+              !tenantSlug ||
+              !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(tenantSlug)
+            ) {
+              throw APIError.from('UNAUTHORIZED', {
+                code: 'UNAUTHORIZED',
+                message: 'Invalid sign-in details.',
+              });
+            }
+
             const membership = await resolveSessionMembership(
               database,
               session.userId,
               tenantSlug,
-              bodyString(context, 'invitationToken'),
+              invitationToken,
               user.email,
             );
             if (!membership) {
@@ -235,19 +337,14 @@ export function createBetterAuth(
               });
             }
 
-            const absoluteExpiresAt = new Date(
-              Date.now() + 12 * 60 * 60 * 1000,
-            );
             return {
               data: {
+                scope: 'TENANT',
                 tenantId: membership.tenant_id,
                 membershipId: membership.id,
                 authVersion: membership.auth_version,
                 absoluteExpiresAt,
-                expiresAt:
-                  session.expiresAt > absoluteExpiresAt
-                    ? absoluteExpiresAt
-                    : session.expiresAt,
+                expiresAt,
               },
             };
           },

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -14,8 +15,8 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthGuard } from '../../auth/auth.guard.js';
 import type {
-  AuthenticatedContext,
   AuthenticatedRequest,
+  TenantAuthenticatedContext,
 } from '../../auth/auth-context.js';
 import { RequireTenantPermission } from '../../auth/permission.decorator.js';
 import { PermissionGuard } from '../../auth/permission.guard.js';
@@ -30,9 +31,12 @@ import {
 } from './tenant-admin.dto.js';
 import { TenantAdminService } from './tenant-admin.service.js';
 
-function getPrincipal(request: AuthenticatedRequest): AuthenticatedContext {
+function getPrincipal(request: AuthenticatedRequest): TenantAuthenticatedContext {
   if (!request.authContext) {
     throw new UnauthorizedException();
+  }
+  if (request.authContext.scope !== 'TENANT') {
+    throw new ForbiddenException('Insufficient permissions.');
   }
   return request.authContext;
 }

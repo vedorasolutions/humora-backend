@@ -40,7 +40,7 @@ import {
   type Rule,
 } from './leave.math.js';
 
-const employeeFields = {
+export const employeeFields = {
   id: true,
   firstName: true,
   lastName: true,
@@ -68,7 +68,12 @@ async function settings(tx: Tx, s: Scope) {
 const identity = (tenantId: string, id: string) => ({
   tenantId_id: { tenantId, id: uuid(id) },
 });
-async function account(tx: Tx, s: Scope, people: Person[], sync: boolean) {
+export async function account(
+  tx: Tx,
+  s: Scope,
+  people: Person[],
+  sync: boolean | 'preview',
+) {
   const { tenantId, today } = s,
     config = await settings(tx, s),
     { cycle } = config;
@@ -129,8 +134,10 @@ async function account(tx: Tx, s: Scope, people: Person[], sync: boolean) {
       balances,
     };
   });
-  if (pins.length) await tx.leaveAssignment.createMany({ data: pins });
-  if (posts.length) await tx.leaveEntry.createMany({ data: posts });
+  if (sync === true && pins.length)
+    await tx.leaveAssignment.createMany({ data: pins });
+  if (sync === true && posts.length)
+    await tx.leaveEntry.createMany({ data: posts });
   return { config, employees, policies };
 }
 async function active(tx: Tx, s: Scope, id: string) {
@@ -230,6 +237,8 @@ export class LeaveService {
               return [];
             return [
               {
+                branch: e.branch.name,
+                department: e.department?.name ?? 'Unassigned',
                 version: a.version,
                 redacted: team && !review,
                 progress:

@@ -14,6 +14,8 @@ import {
   Header,
   StreamableFile,
 } from '@nestjs/common';
+import { csvCell } from './reports.js';
+import { ReportsController } from './reports.controller.js';
 import { LeaveController } from './leave.controller.js';
 import { LeaveService } from './leave.service.js';
 import { AuthModule } from '../../auth/auth.module.js';
@@ -59,15 +61,6 @@ class EmployeesController {
   @Header('Cache-Control', 'private, no-store')
   async csv(@Principal() p: Actor) {
     const rows = await this.service.list(p, true);
-    const quote = (input?: string | null) => {
-      const val = input || '';
-      return (
-        '"' +
-        (/^[\s]*[=+@-]/.test(val) ? "'" : '') +
-        val.replaceAll('"', '""') +
-        '"'
-      );
-    };
     const body = [
       'Code,First name,Last name,Branch,Department,Designation,Employment type,Manager,Joining,Status',
       ...rows.map((r) =>
@@ -83,7 +76,7 @@ class EmployeesController {
           r.joiningDate.toISOString().slice(0, 10),
           r.status,
         ]
-          .map(quote)
+          .map((v) => csvCell(v ?? ''))
           .join(','),
       ),
     ].join('\r\n');
@@ -180,6 +173,7 @@ class DocumentsController {
 @Module({
   imports: [AuthModule, TenantAdminModule],
   controllers: [
+    ReportsController,
     LeaveController,
     EmployeesController,
     DocumentsController,

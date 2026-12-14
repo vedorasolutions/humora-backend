@@ -939,6 +939,22 @@ describe('Tenant-bound Better Auth OTP', () => {
       .set('Cookie', tenantCookie)
       .expect(200);
 
+    const { verifyRelease } = await import('./release-checks.js');
+    await verifyRelease(
+      app!.getHttpServer(),
+      tenantCookie,
+      platformCookie,
+      companyId,
+      migrationPool!,
+      async (email) => {
+        createdCompanyAdminEmails.push(email);
+        const token = await readInvitationToken(email);
+        await requestOtp(email, tenantSlug, token);
+        return sessionCookieHeader(
+          await signIn(email, await readOtp(email), tenantSlug, token),
+        );
+      },
+    );
     createdCompanyAdminEmails.push(initialAdminEmail);
     await request(app!.getHttpServer())
       .post(`/api/v1/platform-admin/companies/${noAdminTenantId}/invitations`)

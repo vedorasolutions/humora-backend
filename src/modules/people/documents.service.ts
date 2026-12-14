@@ -109,7 +109,7 @@ async function portalRows(tx: Tx, s: Scope, audience: Audience, id?: string) {
         (audience === 'company' && r.versions[0].status === 'Not required')),
   );
 }
-function visible(s: Scope): Prisma.DocumentWhereInput {
+export function visible(s: Scope): Prisma.DocumentWhereInput {
   return {
     tenantId: s.tenantId,
     type: s.has('documents.confidential') ? {} : { confidential: false },

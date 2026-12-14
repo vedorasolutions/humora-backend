@@ -141,6 +141,7 @@ model Verification {
 }
 
 model Tenant {
+  workflows LeaveWorkflow[]
   leaveConfig       LeaveConfig?
   leaveTypes        LeaveType[]
   leavePolicies     LeavePolicy[]
@@ -898,6 +899,11 @@ model LeaveEntry {
 }
 
 model LeaveEvent {
+  flow Json?
+  revision Int?
+  workflowId String? @db.Uuid
+  workflow LeaveWorkflow? @relation(fields: [tenantId, workflowId], references: [tenantId, id], onDelete: Restrict)
+  @@unique([tenantId, applicationId, revision])
   id            String           @id @default(uuid()) @db.Uuid
   tenantId      String           @map("tenant_id") @db.Uuid
   applicationId String           @db.Uuid
@@ -909,4 +915,19 @@ model LeaveEvent {
 
   @@unique([tenantId, id])
   @@map("leave_event")
+}
+model LeaveWorkflow {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name String @db.Citext
+  description String
+  kind String
+  active Boolean
+  isDefault Boolean
+  stages Json
+  events LeaveEvent[]
+  @@unique([tenantId,id])
+  @@unique([tenantId,name])
+  @@map("leave_workflow")
 }

@@ -1,3 +1,13 @@
+import {
+  requests,
+  workflows,
+  directory,
+  eventOrder,
+  progress,
+  startFlow,
+  advance,
+  monitor,
+} from './workflow.js';
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
@@ -35,6 +45,9 @@ const employeeFields = {
   firstName: true,
   lastName: true,
   code: true,
+  branchId: true,
+  departmentId: true,
+  department: { select: { name: true } },
   managerId: true,
   membershipId: true,
   joiningDate: true,
@@ -55,16 +68,6 @@ async function settings(tx: Tx, s: Scope) {
 const identity = (tenantId: string, id: string) => ({
   tenantId_id: { tenantId, id: uuid(id) },
 });
-function canDecide(
-  s: Scope,
-  e: Pick<Person, 'membershipId' | 'managerId'>,
-  me?: string,
-) {
-  return (
-    e.membershipId !== s.actor.membershipId &&
-    (s.has('leave.approve') || (!!me && e.managerId === me))
-  );
-}
 async function account(tx: Tx, s: Scope, people: Person[], sync: boolean) {
   const { tenantId, today } = s,
     config = await settings(tx, s),
@@ -147,29 +150,39 @@ export class LeaveService {
     private access: Access,
     private storage: Storage,
   ) {}
+  workflows(p: Actor, b?: Input) {
+    return this.access.run(p, null, !!b, (tx, s) => workflows(tx, s, b));
+  }
   workspace(p: Actor, mode: string, sync: boolean) {
     return this.access.run(p, null, sync, async (tx, s) => {
       const { tenantId, today } = s,
         admin = mode === 'admin',
         team = mode === 'team';
-      check(admin || team || mode === 'self', 'Unknown scope.');
+      const queue = ['inbox', 'history', 'monitor'].includes(mode);
+      if (mode === 'monitor') requireAccess(monitor(s));
+      check(queue || admin || team || mode === 'self', 'Unknown scope.');
       if (admin) requireAccess(s.has('leave.manage') || s.has('leave.approve'));
-      const me = admin ? await s.linked(tx) : await s.self(tx);
+      const me = admin || queue ? await s.linked(tx) : await s.self(tx);
       const manage = admin && s.has('leave.manage');
       const people = await tx.employee.findMany({
         where: {
           ...s.people,
-          ...(admin ? {} : team ? { managerId: me!.id } : { id: me!.id }),
-          ...(admin || team ? {} : { status: { in: eligible } }),
+          ...(admin || queue
+            ? {}
+            : team
+              ? { managerId: me!.id }
+              : { id: me!.id }),
+          ...(queue || admin || team ? {} : { status: { in: eligible } }),
         },
         select: { ...employeeFields, status: true },
         orderBy: { code: 'asc' },
       });
       const apps = await tx.leaveApplication.findMany({
         where: { tenantId, employeeId: { in: people.map((e) => e.id) } },
-        include: { leaveEvents: { orderBy: { created: 'asc' } } },
+        include: { leaveEvents: { orderBy: [...eventOrder] } },
         orderBy: { created: 'desc' },
       });
+      const d = await directory(tx, s);
       const accounts =
         manage || mode === 'self'
           ? await account(
@@ -196,32 +209,75 @@ export class LeaveService {
             })
           : [],
         policies: manage ? accounts?.policies : [],
-        calendar: await calendar(tx, s, branches),
-        applications: apps.map((a) => {
-          const e = people.find((x) => x.id === a.employeeId)!;
-          const own = e.membershipId === p.membershipId,
-            review = a.actor !== p.membershipId && canDecide(s, e, me?.id);
-          return {
-            id: a.id,
-            employee: [e.code, e.firstName, e.lastName]
-              .filter(Boolean)
-              .join(' '),
-            type: (a.snapshot as { name: string }).name,
-            start: a.start,
-            end: a.end,
-            days: a.days,
-            part: a.part,
-            status: a.status,
-            cancelling: a.cancelling,
-            reason: a.reason,
-            created: a.created,
-            history: a.leaveEvents,
-            own,
-            review,
-            filename:
-              own || (admin && s.has('leave.approve')) ? a.filename : null,
-          };
-        }),
+        calendar: queue ? [] : await calendar(tx, s, branches),
+        applications: apps
+          .flatMap((a) => requests(a, mode === 'monitor' || mode === 'history'))
+          .flatMap((a) => {
+            const e = people.find((x) => x.id === a.employeeId)!;
+            const own = e.membershipId === p.membershipId;
+            const { review, history, progress: state } = progress(d, s, e, a);
+            const decided = a.leaveEvents.some(
+              (h) =>
+                h.actor === p.membershipId &&
+                /^(Approve|Reject)/.test(h.action),
+            );
+            if (
+              (mode === 'inbox' && !review) ||
+              (mode === 'history' && !decided) ||
+              (team && !review && a.status !== 'Approved') ||
+              (admin && !manage && !review && !own)
+            )
+              return [];
+            return [
+              {
+                version: a.version,
+                redacted: team && !review,
+                progress:
+                  team && !review
+                    ? {
+                        ...state,
+                        pending: false,
+                        assigned: [],
+                        choices: [],
+                        name: '',
+                        labels: [],
+                        request: 'Application',
+                        outcome: 'Completed',
+                        total: 1,
+                        stage: 1,
+                      }
+                    : state,
+                professional: [e.branch.name, e.department?.name]
+                  .filter(Boolean)
+                  .join(' / '),
+                id: a.id,
+                employee: [e.code, e.firstName, e.lastName]
+                  .filter(Boolean)
+                  .join(' '),
+                type:
+                  team && !review
+                    ? 'Leave'
+                    : (a.snapshot as { name: string }).name,
+                start: a.start,
+                end: a.end,
+                days: a.days,
+                part: a.part,
+                status: a.status,
+                cancelling: team && !review ? false : a.cancelling,
+                reason: team && !review ? '' : a.reason,
+                created: a.created,
+                history: team && !review ? [] : history,
+                own,
+                review,
+                filename:
+                  own ||
+                  review ||
+                  ((admin || mode === 'monitor') && s.has('leave.approve'))
+                    ? a.filename
+                    : null,
+              },
+            ];
+          }),
       };
     });
   }
@@ -464,6 +520,8 @@ export class LeaveService {
             applicationId,
             actor,
             action: 'Submitted',
+            revision: 1,
+            ...(await startFlow(tx, s, e, app, false)),
             reason: '',
           },
         });
@@ -476,18 +534,22 @@ export class LeaveService {
       const { tenantId } = s,
         actor = p.membershipId,
         where = identity(tenantId, id);
-      const a = await tx.leaveApplication.findUniqueOrThrow({ where }),
+      const a = await tx.leaveApplication.findUniqueOrThrow({
+          where,
+          include: { leaveEvents: { orderBy: [...eventOrder] } },
+        }),
         { employeeId, cycle, typeId } = a;
       const e = await s.person(tx, employeeId),
         me = await s.linked(tx);
       const action = label(b.action),
-        reason = label(b.reason ?? '', 1000, action !== 'Reject');
+        reason = label(
+          b.reason ?? '',
+          1000,
+          action !== 'Reject' && action !== 'Reassign',
+        );
       check(
         a.cancelling === flag(b.cancelling) &&
-          integer(b.version, 1, 100000) ===
-            (await tx.leaveEvent.count({
-              where: { tenantId, applicationId: id },
-            })),
+          integer(b.version, 1, 100000) === a.leaveEvents.length,
         'Application changed. Refresh before deciding.',
       );
       if (action === 'Withdraw' || action === 'Request cancellation') {
@@ -495,12 +557,40 @@ export class LeaveService {
         if (action === 'Request cancellation')
           check(a.start >= s.today, 'Only upcoming leave may be cancelled.');
       } else {
-        requireAccess(canDecide(s, e, me?.id) && actor !== a.actor);
+        check(
+          ['Approve', 'Reject', 'Reassign'].includes(action),
+          'Invalid action.',
+        );
         if (action === 'Approve' && !a.cancelling)
           check(
             eligible.includes(e.status) && e.joiningDate <= a.start,
             'Ineligible employee.',
           );
+      }
+      const revision = a.leaveEvents.length + 1;
+      const step =
+        action === 'Request cancellation'
+          ? null
+          : await advance(tx, s, e, a, action, b);
+      const metadata = step?.metadata ?? (await startFlow(tx, s, e, a, true));
+      if (step?.intermediate || step?.reassign) {
+        check(a.status === 'Pending' || a.cancelling, 'Already decided.');
+        await tx.leaveEvent.create({
+          data: {
+            tenantId,
+            applicationId: id,
+            actor,
+            reason,
+            action: step.reassign
+              ? 'Reassign'
+              : a.cancelling
+                ? 'Approve cancellation stage'
+                : 'Approve stage',
+            revision,
+            ...metadata,
+          },
+        });
+        return { status: a.status, cancelling: a.cancelling };
       }
       const { entries, release, ...data } = transition(
         a.status,
@@ -527,7 +617,15 @@ export class LeaveService {
           where: { tenantId, applicationId: id },
         });
       await tx.leaveEvent.create({
-        data: { tenantId, applicationId: id, actor, action: event, reason },
+        data: {
+          tenantId,
+          applicationId: id,
+          actor,
+          action: event,
+          reason,
+          revision,
+          ...metadata,
+        },
       });
       await tx.leaveApplication.update({ where, data });
       return data;
@@ -537,9 +635,14 @@ export class LeaveService {
     return this.access.run(p, null, false, async (tx, s) => {
       const a = await tx.leaveApplication.findUniqueOrThrow({
         where: identity(s.tenantId, id),
+        include: { leaveEvents: { orderBy: [...eventOrder] } },
       });
       const e = await s.person(tx, a.employeeId);
-      requireAccess(s.has('leave.approve') || e.id === (await s.self(tx)).id);
+      requireAccess(
+        monitor(s) ||
+          progress(await directory(tx, s), s, e, a).review ||
+          e.id === (await s.self(tx)).id,
+      );
       check(a.fileId && a.mime && a.filename, 'No attachment.');
       return this.storage.open(s.tenantId, a.fileId, a.mime, a.filename, false);
     });

@@ -19,6 +19,15 @@ import type { Input } from './leave.math.js';
 @UseGuards(AuthGuard)
 export class LeaveController {
   constructor(private service: LeaveService) {}
+  @Post('workflows') workflows(@Principal() p: Actor) {
+    return this.service.workflows(p);
+  }
+  @Post('workflows/save') saveWorkflow(
+    @Principal() p: Actor,
+    @Body() b: Input,
+  ) {
+    return this.service.workflows(p, b);
+  }
   @Post('workspace/:mode') workspace(
     @Principal() p: Actor,
     @Param('mode') mode: string,

@@ -21,7 +21,7 @@ for (const name of fs
     process.exit(1);
   }
 }
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Access } from '../dist/modules/people/access.js';
 import { LeaveService } from '../dist/modules/people/leave.service.js';
@@ -63,6 +63,22 @@ try {
         managerId,
       },
     });
+    await client.tenantMembershipBranch.create({
+      data: { tenantId, branchId, membershipId, assignedByUserId: userId },
+    });
+    if (code === 'hr') {
+      const role = await client.tenantRole.findFirstOrThrow({
+        where: { tenantId, code: 'HR_ADMIN' },
+      });
+      await client.tenantMembershipRole.create({
+        data: {
+          tenantId,
+          roleId: role.id,
+          membershipId,
+          assignedByUserId: userId,
+        },
+      });
+    }
     return { id, membershipId, tenantId };
   };
   const mgr = await person('manager'),
@@ -134,6 +150,16 @@ try {
     end = start;
   const request = { start, end, typeId, part: 'Full', reason: 'Break' };
   const { id } = await service.apply(emp, request, false);
+  // Simulate a pre-migration event in the disposable fixture only.
+  await client.leaveEvent.updateMany({
+    where: { applicationId: id },
+    data: { flow: Prisma.DbNull, revision: null },
+  });
+  await assert.rejects(
+    withTenant(tenantId, (tx) =>
+      tx.leaveEvent.updateMany({ data: { reason: 'edit' } }),
+    ),
+  );
   assert.equal(String((await balance()).reserved), '1');
   await assert.rejects(service.apply(emp, request, false), /overlap/);
   assert.equal(
@@ -170,6 +196,173 @@ try {
     reason: 'Conflict',
   });
   assert.equal(String((await balance()).available), '1');
+  const config = {
+    name: 'Two reviewers',
+    kind: 'Application',
+    active: true,
+    isDefault: true,
+    stages: [{ primary: 'Reporting manager' }, { primary: 'HR role' }],
+  };
+  await assert.rejects(service.workflows(emp, config));
+  await assert.rejects(service.workflows(hr, { ...config, stages: [] }));
+  const workflow = await service.workflows(hr, config);
+  assert.equal(
+    (await service.workspace(mgr, 'history', false)).applications.find(
+      (a) => a.id === id,
+    ).history.length,
+    2,
+  );
+  const multi = await service.apply(emp, request, false);
+  await service.workflows(hr, {
+    ...config,
+    id: workflow.id,
+    stages: [{ primary: 'HR role' }],
+  });
+  await assert.rejects(service.decide(hr, multi.id, decision), /Forbidden/);
+  const changeManager = (managerId) =>
+    client.employee.update({ where: { id: emp.id }, data: { managerId } });
+  await changeManager(other.id);
+  await assert.rejects(service.decide(mgr, multi.id, decision), /Forbidden/);
+  await changeManager(mgr.id);
+  const race = await Promise.allSettled(
+    [1, 2].map(() => service.decide(mgr, multi.id, decision)),
+  );
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(String((await balance()).reserved), '1');
+  assert.equal(String((await balance()).used), '0');
+  assert.equal(
+    (await service.workspace(hr, 'inbox', false)).applications[0].progress
+      .stage,
+    2,
+  );
+  await assert.rejects(
+    service.decide(hr, multi.id, { ...decision, version: 2, action: 'Reject' }),
+  );
+  const suspend = (status) =>
+    client.tenantMembership.update({
+      where: { id: hr.membershipId },
+      data: { status },
+    });
+  await suspend('SUSPENDED');
+  await assert.rejects(
+    service.decide(hr, multi.id, { ...decision, version: 2 }),
+    /Forbidden/,
+  );
+  await suspend('ACTIVE');
+  const finals = await Promise.allSettled(
+    [1, 2].map(() => service.decide(hr, multi.id, { ...decision, version: 2 })),
+  );
+  assert.equal(
+    finals.filter((result) => result.status === 'fulfilled').length,
+    1,
+  );
+  assert.equal(String((await balance()).used), '1');
+  await service.decide(emp, multi.id, {
+    ...decision,
+    version: 3,
+    action: 'Request cancellation',
+  });
+  await service.decide(hr, multi.id, {
+    ...decision,
+    cancelling: true,
+    version: 4,
+    action: 'Reject',
+    reason: 'Keep',
+  });
+  assert.equal(String((await balance()).used), '1');
+  await service.decide(emp, multi.id, {
+    ...decision,
+    version: 5,
+    action: 'Request cancellation',
+  });
+  await service.decide(hr, multi.id, {
+    ...decision,
+    cancelling: true,
+    version: 6,
+  });
+  await service.workflows(hr, {
+    ...config,
+    id: workflow.id,
+    stages: [{ primary: 'Department head' }],
+  });
+  const all = (
+    await service.workspace(hr, 'monitor', false)
+  ).applications.filter((a) => a.id === multi.id);
+  assert.deepEqual(
+    all.map((a) => a.progress.outcome),
+    ['Completed', 'Rejected', 'Completed'],
+  );
+  const orphan = await service.apply(emp, request, false);
+  assert.deepEqual(
+    (await service.workspace(hr, 'monitor', false)).applications.find(
+      (a) => a.id === orphan.id,
+    ).progress.assigned,
+    [],
+  );
+  const assign = { ...decision, action: 'Reassign', target: hr.membershipId };
+  await assert.rejects(service.decide(hr, orphan.id, assign));
+  await service.decide(hr, orphan.id, { ...assign, reason: 'Cover' });
+  await service.decide(hr, orphan.id, {
+    ...decision,
+    version: 2,
+    action: 'Reject',
+    reason: 'Conflict',
+  });
+  await service.workflows(hr, {
+    ...config,
+    id: workflow.id,
+    stages: [{ primary: 'Department head', fallback: 'HR role' }],
+  });
+  const backup = await service.apply(emp, request, false);
+  assert.ok(
+    (await service.workspace(hr, 'inbox', false)).applications.some(
+      (a) => a.id === backup.id,
+    ),
+  );
+  await service.decide(emp, backup.id, { ...decision, action: 'Withdraw' });
+  await assert.rejects(
+    service.decide(hr, backup.id, { ...decision, version: 2 }),
+  );
+  assert.equal(
+    await withTenant(crypto.randomUUID(), (tx) => tx.leaveWorkflow.count()),
+    0,
+  );
+  console.log(
+    'Snapshot, manager changes, stages, cancellation rejection, fallback, reassignment and isolation passed',
+  );
+  const cancelConfig = await service.workflows(hr, {
+    ...config,
+    name: 'Cancellation stages',
+    kind: 'Cancellation',
+    stages: [
+      { primary: 'Reporting manager' },
+      { primary: 'user/' + hr.membershipId },
+    ],
+  });
+  const late = await service.apply(emp, request, false);
+  await service.decide(hr, late.id, decision);
+  await service.decide(emp, late.id, {
+    ...decision,
+    version: 2,
+    action: 'Request cancellation',
+  });
+  await service.decide(mgr, late.id, {
+    ...decision,
+    cancelling: true,
+    version: 3,
+  });
+  assert.equal(String((await balance()).used), '1');
+  await service.decide(hr, late.id, {
+    ...decision,
+    cancelling: true,
+    version: 4,
+  });
+  assert.equal(String((await balance()).available), '1');
+  await service.workflows(hr, {
+    ...cancelConfig,
+    active: false,
+    isDefault: false,
+  });
   await service.adjust(hr, {
     employeeId: emp.id,
     typeId,

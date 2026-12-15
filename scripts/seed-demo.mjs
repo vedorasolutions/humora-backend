@@ -8,10 +8,8 @@ import { LeaveService } from '../dist/modules/people/leave.service.js';
 import { DocumentsService } from '../dist/modules/people/documents.service.js';
 import { Storage } from '../dist/modules/people/storage.js';
 
-const url = new URL(
-  parseEnv(readFileSync('.env.migrate', 'utf8')).MIGRATION_DATABASE_URL,
-);
-const runtime = parseEnv(readFileSync('.env.runtime', 'utf8'));
+const runtime = parseEnv(readFileSync('.env', 'utf8'));
+const url = new URL(runtime.MIGRATION_DATABASE_URL);
 if (
   !['localhost', '127.0.0.1'].includes(url.hostname) ||
   url.pathname !== '/humora_dev' ||
@@ -140,6 +138,7 @@ async function seed(tx) {
       scope: 'TENANT',
       tenantId,
       membershipId,
+      actorId: membershipId,
       userId: user.id,
       id,
     };

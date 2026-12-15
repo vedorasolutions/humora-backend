@@ -5,8 +5,6 @@ coverage/
 *.tsbuildinfo
 .env
 .env.*
-!.env.example
-!.env.*.example
 prisma/*.db
 prisma/*.db-journal
 *.log

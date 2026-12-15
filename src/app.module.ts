@@ -15,8 +15,16 @@ import { PlatformAdminModule } from './modules/platform-admin/platform-admin.mod
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: '.env.runtime',
-      validate: validateEnvironment,
+      envFilePath: '.env',
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
+      validate(config: Record<string, unknown>) {
+        // Keep bootstrap and migration credentials out of application configuration.
+        for (const key of Object.keys(config)) {
+          if (/^(POSTGRES_|MIGRATION_|TEST_|NEXT_PUBLIC_)/.test(key))
+            delete config[key];
+        }
+        return validateEnvironment(config);
+      },
     }),
     LoggerModule.forRoot({
       pinoHttp: {

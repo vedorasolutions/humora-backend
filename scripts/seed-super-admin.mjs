@@ -16,19 +16,16 @@ async function loadEnvFile(filename) {
   return dotenv.parse(await readFile(fullPath));
 }
 
-const migrateEnv = await loadEnvFile('.env.migrate');
-const runtimeEnv = await loadEnvFile('.env.runtime');
 const rootEnv = await loadEnvFile('.env');
 
 const migrationUrl =
-  process.env.MIGRATION_DATABASE_URL || migrateEnv.MIGRATION_DATABASE_URL;
+  process.env.MIGRATION_DATABASE_URL || rootEnv.MIGRATION_DATABASE_URL;
 if (!migrationUrl) {
-  throw new Error('MIGRATION_DATABASE_URL is required in .env.migrate.');
+  throw new Error('MIGRATION_DATABASE_URL is required in .env.');
 }
 
 const rawEmail = (
   process.env.SUPER_ADMIN_EMAIL ||
-  runtimeEnv.SUPER_ADMIN_EMAIL ||
   rootEnv.SUPER_ADMIN_EMAIL ||
   ''
 ).trim();
@@ -40,7 +37,7 @@ if (
   superAdminEmail.length > 320
 ) {
   throw new Error(
-    'A valid SUPER_ADMIN_EMAIL must be set in the environment or backend/.env.runtime.',
+    'A valid SUPER_ADMIN_EMAIL must be set in the environment or backend/.env.',
   );
 }
 

@@ -1,0 +1,23 @@
+NODE_ENV=development
+PORT=4000
+CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+POSTGRES_DB=humora_dev
+POSTGRES_USER=humora_dev
+# Choose a strong local password and match it in MIGRATION_DATABASE_URL below.
+POSTGRES_PASSWORD=replace-me
+POSTGRES_PORT=5432
+REDIS_PORT=6379
+MIGRATION_DATABASE_URL=postgresql://humora_dev:replace-me@localhost:5432/humora_dev?schema=public
+REDIS_URL=redis://localhost:6379
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASSWORD=
+SMTP_FROM=HUMORA HRMS <your-gmail-address@gmail.com>
+SUPER_ADMIN_EMAIL=
+BETTER_AUTH_URL=http://localhost:4000
+PRIVATE_STORAGE_DIR=.private
+NEXT_PUBLIC_API_URL=http://localhost:4000/api/v1
+# db:bootstrap appends DATABASE_URL, AUTH_DATABASE_URL, BETTER_AUTH_SECRET,
+# TEST_BETTER_AUTH_SECRET and EMPLOYEE_ENCRYPTION_KEY. Back up these values.

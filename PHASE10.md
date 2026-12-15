@@ -4,7 +4,7 @@
 
 Run commands inside the indicated repository. Use Node 24 or newer, pnpm 10 and Docker Compose. The existing stack provides PostgreSQL 17 with citext and Redis 7. Leave the administrator connection in the migration environment. The API uses separate restricted application and authentication connections.
 
-In backend, copy .env.example to .env only on a fresh installation. Use a unique password and match its URL-encoded value in DATABASE_URL. Keep POSTGRES_DB set to humora_dev for local work. Configure SUPER_ADMIN_EMAIL with a controlled address distinct from tenant identities. For Gmail use smtp.gmail.com on port 587 with SMTP_SECURE=false for STARTTLS, SMTP_USER set to the sender and SMTP_PASSWORD set to its app password. Match SMTP_FROM to the authorized sender. Keep all environment files private.
+In backend, copy config.example to .env only on a fresh installation. Use a unique password and match its URL-encoded value in MIGRATION_DATABASE_URL. Keep POSTGRES_DB set to humora_dev for local work. Configure SUPER_ADMIN_EMAIL with a controlled address distinct from tenant identities. For Gmail use smtp.gmail.com on port 587 with SMTP_SECURE=false for STARTTLS, SMTP_USER set to the sender and SMTP_PASSWORD set to its app password. Match SMTP_FROM to the authorized sender. Keep backend/.env private.
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -19,9 +19,9 @@ pnpm exec prisma migrate status
 pnpm db:seed:super-admin
 ```
 
-Bootstrap creates .env.migrate, .env.runtime, .env.runtime.test and humora_test. It synchronizes SMTP and the admin address from .env on subsequent runs. In .env.runtime set PRIVATE_STORAGE_DIR to a private persistent path. The default .private is relative to backend. Before storing bank or government identifiers, generate EMPLOYEE_ENCRYPTION_KEY once with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Keep it backed up separately. Never replace a key already used to encrypt records. Start with `pnpm start:dev`. The API uses port 4000.
+Bootstrap appends missing runtime credentials and keys to backend/.env and creates humora_test if needed. In backend/.env set PRIVATE_STORAGE_DIR to a private persistent path. The default .private is relative to backend. Keep the generated EMPLOYEE_ENCRYPTION_KEY backed up separately. Never replace a key already used to encrypt records. Start with `pnpm start:dev`. The API uses port 4000.
 
-In frontend, copy .env.example to .env.local on a fresh installation. Set NEXT_PUBLIC_API_URL to http://localhost:4000/api/v1 before building. Run `pnpm install --frozen-lockfile`, then `pnpm dev`. Open http://localhost:3000/login. Use the same hostname for the browser and API, and include the frontend origin in CORS_ORIGINS.
+In backend/.env set NEXT_PUBLIC_API_URL to http://localhost:4000/api/v1 before building. In frontend run `pnpm install --frozen-lockfile`, then `pnpm dev`. Open http://localhost:3000/login. Use the same hostname for the browser and API, and include the frontend origin in CORS_ORIGINS.
 
 ## Optional fictional tenant
 

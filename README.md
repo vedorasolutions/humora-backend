@@ -16,7 +16,7 @@ Run commands from this directory:
 
 ```powershell
 Set-Location 'D:\Shreya\FreeLance\Humora\backend'
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+if (-not (Test-Path .env)) { Copy-Item config.example .env }
 # Configure SMTP credentials and SUPER_ADMIN_EMAIL in .env before continuing.
 pnpm install
 pnpm infra:up
@@ -71,12 +71,14 @@ The API listens on <http://localhost:4000>. Swagger is available at
 
 ## Environment
 
-Copy `.env.example` to `.env` and adjust the local Docker settings if required.
+Copy `config.example` to `.env` and adjust the local Docker settings if required.
 Run `pnpm db:bootstrap` after PostgreSQL starts. It creates/reconciles the
 restricted runtime roles, creates `humora_test` only if it does not exist, and
-writes `.env.runtime`, `.env.runtime.test`, and `.env.migrate`. Those files are
-ignored by Git. The migration administrator URL is loaded only by Prisma CLI,
-while Nest loads `.env.runtime`.
+appends missing restricted connection URLs, authentication secrets and the
+employee encryption key to the same ignored file. Back up the key before
+storing sensitive employee data. Keep the existing key on upgrades.
+The frontend reads only NEXT_PUBLIC_API_URL from this file at build time.
+Tests derive their connections to humora_test and use a separate auth secret.
 
 Environment variables in `.env`:
 
@@ -87,7 +89,11 @@ Environment variables in `.env`:
 - `POSTGRES_USER`
 - `POSTGRES_PASSWORD`
 - `POSTGRES_PORT`
-- `DATABASE_URL` (bootstrap administrator URL; not used by the running API)
+- `MIGRATION_DATABASE_URL` (PostgreSQL administrator connection for bootstrap and migrations)
+- `DATABASE_URL` and `AUTH_DATABASE_URL` (restricted runtime roles)
+- `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and `TEST_BETTER_AUTH_SECRET`
+- `EMPLOYEE_ENCRYPTION_KEY` and `PRIVATE_STORAGE_DIR`
+- `NEXT_PUBLIC_API_URL`
 - `REDIS_PORT`
 - `REDIS_URL`
 - `SMTP_HOST`
@@ -100,11 +106,7 @@ Environment variables in `.env`:
 
 Compose binds PostgreSQL and Redis to localhost only. Override the host ports
 in `.env` if those defaults are already in use, and update the corresponding
-ports in `DATABASE_URL` and `REDIS_URL`. Application runtime configuration is
-generated separately and contains `DATABASE_URL`, `AUTH_DATABASE_URL`,
-`REDIS_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `PORT`, `NODE_ENV`,
-`CORS_ORIGINS`, all six `SMTP_*` settings, and `SUPER_ADMIN_EMAIL`. Do not copy
-the database administrator credentials into that file.
+ports in the database URLs and `REDIS_URL`. Keep administrator credentials out of the restricted runtime URLs.
 
 For Gmail, use `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and
 `SMTP_SECURE=false` (STARTTLS). Set `SMTP_USER` to the sending Gmail address,
@@ -119,7 +121,7 @@ authorized for that account. Configure real values only in ignored `.env`.
 
 The application runtime and migration administrator use separate PostgreSQL
 roles. Both runtime roles are non-superusers and do not have `BYPASSRLS`.
-Prisma CLI reads only `MIGRATION_DATABASE_URL` from `.env.migrate`.
+Prisma CLI reads only `MIGRATION_DATABASE_URL` from `.env`.
 
 ## Database bootstrap
 

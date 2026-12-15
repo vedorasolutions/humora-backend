@@ -8,10 +8,10 @@ import { Pool } from 'pg';
 
 const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
 const environment = dotenv.parse(
-  await readFile(join(backendDirectory, '.env.migrate')),
+  await readFile(join(backendDirectory, '.env')),
 );
 if (!environment.MIGRATION_DATABASE_URL) {
-  throw new Error('MIGRATION_DATABASE_URL is required in .env.migrate.');
+  throw new Error('MIGRATION_DATABASE_URL is required in .env.');
 }
 
 if (!process.stdin.isTTY) {

@@ -4,7 +4,7 @@ Run the existing database bootstrap and forward migration workflow for developme
 
 ## Local configuration
 
-Generate a random 32-byte key with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and set `EMPLOYEE_ENCRYPTION_KEY` in the ignored `.env.runtime`. Keep this 64-character hex key backed up separately from the database. Losing or replacing it prevents reading previous bank and identifier values. AES-256-GCM uses a fresh IV and authenticates tenant and employee IDs. Authorized profiles show masked values only. Blank input preserves a stored secret.
+Bootstrap generates `EMPLOYEE_ENCRYPTION_KEY` in the ignored `backend/.env`. Keep this 64-character hex key backed up separately from the database. Losing or replacing it prevents reading previous bank and identifier values. AES-256-GCM uses a fresh IV and authenticates tenant and employee IDs. Authorized profiles show masked values only. Blank input preserves a stored secret.
 
 Set `PRIVATE_STORAGE_DIR` to a persistent private directory outside the web root, or use the ignored default `backend/.private` when starting from the backend directory. Restrict its OS permissions to the API account. Back up the directory and database together. This prototype uses single-host local storage. Replicas would need shared private storage and a coordinated backup strategy. File validation checks metadata, size and signatures. It does not scan for malware or validate full file structure. Failed database writes trigger a reference check before file removal. Ambiguous failures and replaced profile photos can leave unreferenced files. Document versions are retained.
 

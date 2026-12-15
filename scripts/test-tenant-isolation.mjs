@@ -8,12 +8,14 @@ import { Pool } from 'pg';
 
 const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
 const runtimeEnvironment = dotenv.parse(
-  await readFile(join(backendDirectory, '.env.runtime.test')),
+  await readFile(join(backendDirectory, '.env')),
 );
-const migrationEnvironment = dotenv.parse(
-  await readFile(join(backendDirectory, '.env.migrate')),
-);
-const migrationUrl = new URL(migrationEnvironment.MIGRATION_DATABASE_URL);
+for (const key of ['DATABASE_URL', 'AUTH_DATABASE_URL']) {
+  const url = new URL(runtimeEnvironment[key]);
+  url.pathname = '/humora_test';
+  runtimeEnvironment[key] = url.href;
+}
+const migrationUrl = new URL(runtimeEnvironment.MIGRATION_DATABASE_URL);
 migrationUrl.pathname = '/humora_test';
 
 if (
@@ -171,12 +173,7 @@ async function seedFixtures() {
          VALUES ($1, $2, $3, $4, 'tenant.members.invited',
                  'membership', $3, '{"synthetic": true}'::jsonb,
                  statement_timestamp())`,
-        [
-          randomUUID(),
-          tenantIds[index],
-          membershipIds[index],
-          userIds[index],
-        ],
+        [randomUUID(), tenantIds[index], membershipIds[index], userIds[index]],
       );
     }
     const defaultRoles = await client.query(
@@ -194,7 +191,13 @@ async function seedFixtures() {
         .sort()
         .map((tenantId) => ({
           tenant_id: tenantId,
-          codes: ['EMPLOYEE', 'HR_ADMIN', 'MANAGER', 'RLS_FIXTURE', 'TENANT_ADMIN'],
+          codes: [
+            'EMPLOYEE',
+            'HR_ADMIN',
+            'MANAGER',
+            'RLS_FIXTURE',
+            'TENANT_ADMIN',
+          ],
         })),
       'New tenants must receive four built-in roles and remain tenant-scoped',
     );

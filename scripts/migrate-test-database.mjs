@@ -6,7 +6,7 @@ import dotenv from 'dotenv';
 
 const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
 const migrationEnvironment = dotenv.parse(
-  await readFile(join(backendDirectory, '.env.migrate')),
+  await readFile(join(backendDirectory, '.env')),
 );
 const migrationUrl = new URL(migrationEnvironment.MIGRATION_DATABASE_URL);
 migrationUrl.pathname = '/humora_test';

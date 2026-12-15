@@ -48,12 +48,16 @@ export class TenantAdminService {
       this.database.withTenant(principal.tenantId, (transaction) =>
         transaction.tenant.findUniqueOrThrow({
           where: { id: principal.tenantId },
-          select: { name: true },
+          select: { name: true, status: true },
         }),
       ),
       this.getPermissions(principal),
     ]);
-    return { companyName: company.name, permissions: [...permissions] };
+    return {
+      ...(principal.companyPermissions && { companyStatus: company.status }),
+      companyName: company.name,
+      permissions: [...permissions],
+    };
   }
 
   async listMembers(principal: TenantAuthenticatedContext) {
@@ -804,6 +808,8 @@ export class TenantAdminService {
   private async getPermissions(
     principal: TenantAuthenticatedContext,
   ): Promise<Set<string>> {
+    if (principal.companyPermissions)
+      return new Set(principal.companyPermissions);
     const rows = await this.authDatabase.$queryRaw<TenantPermission[]>`
       SELECT permission.code
       FROM public.permissions AS permission
@@ -821,6 +827,7 @@ export class TenantAdminService {
     transaction: Prisma.TransactionClient,
     principal: TenantAuthenticatedContext,
   ): Promise<string[]> {
+    if (!principal.membershipId) return [];
     const assignments = await transaction.tenantMembershipBranch.findMany({
       where: {
         tenantId: principal.tenantId,
@@ -986,6 +993,7 @@ export class TenantAdminService {
       data: {
         tenantId: principal.tenantId,
         actorMembershipId: principal.membershipId,
+        platformActorId: principal.companyPermissions ? principal.userId : null,
         actorUserId: principal.userId,
         action,
         targetType,

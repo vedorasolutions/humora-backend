@@ -166,7 +166,7 @@ export class EmployeesService {
         );
       for (const employee of [previous, next]) {
         if (!employee) continue;
-        requireAccess(employee.membershipId !== p.membershipId);
+        requireAccess(employee.membershipId !== p.actorId);
         const assigned = employee === next;
         await tx.employee.update({
           where: { tenantId, id: employee.id },
@@ -179,7 +179,7 @@ export class EmployeesService {
           data: {
             tenantId,
             employeeId: employee.id,
-            actor: p.membershipId,
+            actor: p.actorId,
             summary:
               (assigned ? 'Appointed' : 'Removed') +
               ' as head of ' +
@@ -255,7 +255,7 @@ export class EmployeesService {
         s.need('employees.read');
         const old = existingId ? await s.person(tx, id) : null;
         if (old) {
-          requireAccess(old.membershipId !== p.membershipId);
+          requireAccess(old.membershipId !== p.actorId);
           check(
             String(old.revision) === d.revision,
             'Profile changed. Reload before editing.',
@@ -414,7 +414,7 @@ export class EmployeesService {
           data: {
             tenantId,
             employeeId: id,
-            actor: p.membershipId,
+            actor: p.actorId,
             summary: old
               ? changes.join(', ') || 'Profile updated'
               : 'Created · ' + status,
@@ -498,7 +498,7 @@ export class EmployeesService {
       async (tx, s) => {
         const e = await s.person(tx, id),
           status = d.status;
-        requireAccess(e.membershipId !== p.membershipId);
+        requireAccess(e.membershipId !== p.actorId);
         transition(e.status, status);
         if (status === 'Active')
           check(e.joiningDate <= s.today, 'Joining date has not arrived.');
@@ -543,7 +543,7 @@ export class EmployeesService {
           data: {
             tenantId,
             employeeId: id,
-            actor: p.membershipId,
+            actor: p.actorId,
             summary:
               e.status +
               ' → ' +

@@ -9,6 +9,7 @@ export async function verifyRelease(
   server: App,
   admin: string,
   platform: string,
+  headers: Record<string, string>,
   tenant: string,
   pool: Pool,
   login: (email: string) => Promise<string>,
@@ -21,25 +22,31 @@ export async function verifyRelease(
       .post('/api/v1/' + path)
       .set('Cookie', cookie)
       .send(body);
+  const manage = (path: string, body: object) =>
+    post(platform, path, body).set(headers);
   const address = () => randomUUID() + '@example.invalid';
   try {
     await get(platform, 'reports/register').expect(403);
+    await get(platform, 'self-service')
+      .set(headers)
+      .expect(200, { linked: false });
+    await get(platform, 'reports/register?csv=1').set(headers).expect(200);
     await api.get('/api/v1/reports/register?csv=1').expect(401);
     const branchId: string = (
-      await post(admin, 'tenant-admin/branches', {
+      await manage('tenant-admin/branches', {
         name: 'Central',
         code: 'CEN',
       }).expect(201)
     ).body.id;
     const departmentId: string = (
-      await post(admin, 'organization/departments', {
+      await manage('organization/departments', {
         name: 'Research',
         code: 'RD',
         active: true,
       }).expect(201)
     ).body.id;
     const hrEmail = address();
-    const invite = await post(admin, 'tenant-admin/invitations', {
+    const invite = await manage('tenant-admin/invitations', {
       name: 'HR reviewer',
       email: hrEmail,
       branchIds: [branchId],
@@ -53,7 +60,8 @@ export async function verifyRelease(
       .put(
         '/api/v1/tenant-admin/members/' + invite.body.membershipId + '/roles',
       )
-      .set('Cookie', admin)
+      .set('Cookie', platform)
+      .set(headers)
       .send({ roleIds: [roles.find((r) => r.code === 'HR_ADMIN')!.id] })
       .expect(200);
     const hire = async (firstName: string, managerId?: string) => {
@@ -100,9 +108,11 @@ export async function verifyRelease(
       .attach('file', Buffer.from('%PDF-1.4\n%%EOF'), 'record.pdf')
       .expect(201);
     const versionId: string = (
-      await get(admin, 'documents?employeeId=' + id).expect(200)
+      await get(platform, 'documents?employeeId=' + id)
+        .set(headers)
+        .expect(200)
     ).body.rows[0].versions[0].id;
-    await post(admin, 'documents/' + file.body.id + '/decision', {
+    await manage('documents/' + file.body.id + '/decision', {
       action: 'Verify',
       versionId,
     }).expect(201);
@@ -147,7 +157,7 @@ export async function verifyRelease(
       attachment: false,
       prorate: false,
     };
-    const policy = await post(hr, 'leave/policies', {
+    const policy = await manage('leave/policies', {
       name: 'Regular',
       rules: [rule],
     }).expect(201);
@@ -155,7 +165,7 @@ export async function verifyRelease(
       month: 1,
       policyId: policy.body.id,
     }).expect(201);
-    await post(hr, 'leave/workflows/save', {
+    await manage('leave/workflows/save', {
       name: 'Team review',
       kind: 'Application',
       active: true,
@@ -205,6 +215,7 @@ export async function verifyRelease(
     const app = await submit();
     expect((await balance()).reserved).toBe('1');
     expect((await report('pending')).count).toBe(1);
+    await act(app, platform, 1).set(headers).expect(403);
     await act(app, hr, 1).expect(403);
     expect(
       (await post(manager.cookie, 'leave/workspace/inbox', {})).body
@@ -212,6 +223,7 @@ export async function verifyRelease(
     ).toBe(app);
     await act(app, manager.cookie, 1).expect(201);
     expect((await balance()).used).toBe('0');
+    await act(app, platform, 2).set(headers).expect(403);
     const race = await Promise.all([act(app, hr, 2), act(app, hr, 2)]);
     expect(race.map((r) => r.status).sort()).toEqual([201, 400]);
     expect((await balance()).used).toBe('1');
@@ -257,12 +269,23 @@ export async function verifyRelease(
     );
     expect(csv.text).toContain('Riley');
     expect(csv.text).not.toContain('Taylor');
+    await manage('leave/workflows/save', {
+      name: 'Administrative review',
+      kind: 'Application',
+      active: true,
+      isDefault: true,
+      stages: [{ primary: 'Tenant Admin' }],
+    }).expect(201);
+    await act(await submit(), platform, 1, 'Reject')
+      .set(headers)
+      .expect(201);
+    expect((await balance()).reserved).toBe('0');
     // Change the same reviewer to branch-only HR and recheck both report paths.
-    const outside = await post(admin, 'tenant-admin/branches', {
+    const outside = await manage('tenant-admin/branches', {
       name: 'Satellite',
       code: 'SAT',
     }).expect(201);
-    await post(admin, 'employees', {
+    await manage('employees', {
       payload: JSON.stringify({
         branchId: outside.body.id,
         firstName: 'Outside',
@@ -271,7 +294,7 @@ export async function verifyRelease(
       }),
     }).expect(201);
     expect((await report('register')).count).toBe(3);
-    const scoped = await post(admin, 'tenant-admin/roles', {
+    const scoped = await manage('tenant-admin/roles', {
       code: 'BRANCH_HR',
       name: 'Local HR',
       permissionCodes: ['tenant.employees.read'],

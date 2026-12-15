@@ -180,12 +180,24 @@ function resolve(d: Directory, e: Subject, a: LeaveApplication, f: Flow) {
       );
     });
   const stage = f.stages[f.index];
-  const assigned =
-    (f.override
-      ? [pick('user/' + f.override), pick(stage.fallback), pick(admin)]
-      : [pick(stage.primary), pick(stage.fallback), pick(admin)]
-    ).find((group) => group.length) ?? [];
-  return { assigned, manual };
+  // Keep the resolved role distinct from a person who happens to hold that role.
+  const keys = [
+    f.override ? 'user/' + f.override : stage.primary,
+    stage.fallback,
+    admin,
+  ];
+  const match = keys
+    .map((key) => ({ key, users: pick(key) }))
+    .find((group) => group.users.length);
+  const assigned = match?.users ?? [];
+  const canReview = (s: Scope) => {
+    const actor = s.actor.actorId;
+    if (actor === a.actor || actor === e.membershipId) return false;
+    if (s.actor.companyPermissions)
+      return (match?.key ?? admin) === admin && s.has('leave.approve');
+    return assigned.some((u) => u.id === actor);
+  };
+  return { assigned, manual, canReview };
 }
 function fresh(cancellation: boolean): Flow {
   return {
@@ -204,6 +216,7 @@ function fresh(cancellation: boolean): Flow {
   };
 }
 function actorName(d: Directory, id: string) {
+  if (id.startsWith('platform:')) return 'Super Admin / ' + id.slice(-8);
   return d.users.find((u) => u.id === id)?.name ?? 'Member / ' + id.slice(-8);
 }
 export async function startFlow(
@@ -230,7 +243,7 @@ export async function startFlow(
   const { assigned } = resolve(d, e, a, flow);
   flow.assigned = assigned.map((u) => u.name);
   flow.assignedIds = assigned.map((u) => u.id);
-  flow.by = actorName(d, s.actor.membershipId);
+  flow.by = actorName(d, s.actor.actorId);
   return { workflowId: config?.id, flow };
 }
 // Each cancellation starts a separate review. A decision on one request
@@ -261,8 +274,8 @@ export function progress(d: Directory, s: Scope, e: Subject, a: App) {
     !!last?.action.includes('cancellation');
   const flow = (last?.flow as Flow | null) ?? fresh(cancellation);
   const pending = a.status === 'Pending' || a.cancelling;
-  const { assigned, manual } = resolve(d, e, a, flow);
-  const review = pending && assigned.some((u) => u.id === s.actor.membershipId);
+  const { assigned, manual, canReview } = resolve(d, e, a, flow);
+  const review = pending && canReview(s);
   const names = pending ? assigned.map((u) => u.name) : [];
   const history = a.leaveEvents.map((h) => {
     const f = h.flow as Flow | null;
@@ -321,8 +334,8 @@ export async function advance(
   const d = await directory(tx, s),
     last = a.leaveEvents.at(-1);
   const flow = (last?.flow as Flow | null) ?? fresh(a.cancelling);
-  const { assigned, manual } = resolve(d, e, a, flow);
-  const actor = s.actor.membershipId;
+  const { assigned, manual, canReview } = resolve(d, e, a, flow);
+  const actor = s.actor.actorId;
   flow.by = actorName(d, actor);
   flow.previous = assigned.map((u) => u.name);
   flow.previousIds = assigned.map((u) => u.id);
@@ -338,7 +351,7 @@ export async function advance(
     );
     flow.override = target;
   } else if (action !== 'Withdraw') {
-    requireAccess(assigned.some((u) => u.id === actor));
+    requireAccess(canReview(s));
   }
   const intermediate =
     action === 'Approve' && flow.index + 1 < flow.stages.length;

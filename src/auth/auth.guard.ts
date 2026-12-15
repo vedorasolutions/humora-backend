@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -64,6 +65,37 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException();
     }
 
+    const company = request.get('x-humora-company');
+    if (company !== undefined) {
+      if (
+        scope !== 'PLATFORM' ||
+        !UUID_PATTERN.test(company) ||
+        request.get('x-humora-session') !== session.id ||
+        typeof session.id !== 'string' ||
+        session.tenantId != null ||
+        session.membershipId != null
+      )
+        throw new ForbiddenException();
+      const grants = await this.database.$queryRaw<{ code: string }[]>`
+        SELECT code FROM humora_app.company_admin_permissions(
+          ${user.id}, ${authVersion}::integer, ${company}::uuid
+        )
+      `;
+      if (!grants.length) throw new ForbiddenException();
+      request.authContext = {
+        scope: 'TENANT',
+        tenantId: company.toLowerCase(),
+        membershipId: null,
+        userId: user.id,
+        email: user.email,
+        authVersion,
+        absoluteExpiresAt,
+        actorId: 'platform:' + user.id,
+        companyPermissions: grants.map((g) => g.code),
+      };
+      return true;
+    }
+
     if (scope === 'PLATFORM') {
       if (session.tenantId != null || session.membershipId != null) {
         throw new UnauthorizedException();
@@ -121,6 +153,7 @@ export class AuthGuard implements CanActivate {
       email: user.email,
       tenantId,
       membershipId,
+      actorId: membershipId,
       authVersion,
       absoluteExpiresAt,
     };

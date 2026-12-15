@@ -98,7 +98,7 @@ export class PortalService {
       const me = await s.linked(tx);
       if (!me) return { linked: false };
       const e = await tx.employee.findFirstOrThrow({
-        where: { ...s.people, id: me.id, membershipId: p.membershipId },
+        where: { ...s.people, id: me.id, membershipId: p.actorId },
         select: {
           ...professional,
           profile: true,
@@ -140,7 +140,7 @@ export class PortalService {
     const commit = (photo?: { id: string; mime: string; size: number }) =>
       this.access.run(p, null, true, async (tx, s) => {
         const { id } = await s.self(tx);
-        const where = { ...s.people, id, membershipId: p.membershipId };
+        const where = { ...s.people, id, membershipId: p.actorId };
         const e = await tx.employee.findFirstOrThrow({
           where,
           select: { firstName: true, profile: true, revision: true },
@@ -171,7 +171,7 @@ export class PortalService {
           data: {
             tenantId: p.tenantId,
             employeeId: id,
-            actor: p.membershipId,
+            actor: p.actorId,
             summary: 'Personal profile updated by employee',
           },
         });
@@ -216,7 +216,7 @@ export class PortalService {
           ...s.people,
           ...(report
             ? { id: uuid(report), managerId: me.id }
-            : { id: me.id, membershipId: p.membershipId }),
+            : { id: me.id, membershipId: p.actorId }),
         },
         select: { photoId: true, photoMime: true },
       });

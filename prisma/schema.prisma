@@ -386,6 +386,7 @@ model SystemAdministrator {
   updatedAt   DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
   user        User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
   roles       SystemRoleAssignment[]
+  companyEvents TenantAuditEvent[]
 
   @@map("system_administrators")
 }
@@ -406,7 +407,7 @@ model SystemRoleAssignment {
 model TenantAuditEvent {
   id                String           @id @default(uuid()) @db.Uuid
   tenantId          String           @map("tenant_id") @db.Uuid
-  actorMembershipId String           @map("actor_membership_id") @db.Text
+  actorMembershipId String?           @map("actor_membership_id") @db.Text
   actorUserId       String           @map("actor_user_id") @db.Text
   action            String           @db.VarChar(128)
   targetType        String?          @map("target_type") @db.VarChar(64)
@@ -415,7 +416,9 @@ model TenantAuditEvent {
   metadata          Json?            @db.JsonB
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  actorMembership   TenantMembership @relation("TenantAuditActor", fields: [tenantId, actorMembershipId, actorUserId], references: [tenantId, id, userId], onDelete: Restrict)
+  platformActorId   String? @map("platform_actor_id") @db.Text
+  platformActor SystemAdministrator? @relation(fields: [platformActorId], references: [userId], onDelete: Restrict)
+  actorMembership   TenantMembership? @relation("TenantAuditActor", fields: [tenantId, actorMembershipId, actorUserId], references: [tenantId, id, userId], onDelete: Restrict)
 
   @@index([tenantId, createdAt])
   @@index([tenantId, action, createdAt])

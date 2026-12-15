@@ -5,7 +5,9 @@ export interface TenantAuthenticatedContext {
   userId: string;
   email: string;
   tenantId: string;
-  membershipId: string;
+  membershipId: string | null;
+  actorId: string;
+  companyPermissions?: string[];
   authVersion: number;
   absoluteExpiresAt: Date;
 }

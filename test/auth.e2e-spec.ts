@@ -508,10 +508,6 @@ afterAll(async () => {
         [userIds],
       );
       await migrationPool.query(
-        'DELETE FROM public.system_administrators WHERE user_id = ANY($1::text[])',
-        [userIds],
-      );
-      await migrationPool.query(
         'DELETE FROM public.tenant_invitations WHERE tenant_id = ANY($1::uuid[])',
         [
           [
@@ -532,6 +528,10 @@ afterAll(async () => {
             ...createdCompanyIds,
           ],
         ],
+      );
+      await migrationPool.query(
+        'DELETE FROM public.system_administrators WHERE user_id = ANY($1::text[])',
+        [userIds],
       );
       await migrationPool.query(
         'DELETE FROM public.tenant_membership_branches WHERE tenant_id = ANY($1::uuid[])',
@@ -886,6 +886,20 @@ describe('Tenant-bound Better Auth OTP', () => {
       .send({ status: 'SUSPENDED' })
       .expect(200);
     expect(suspended.body.status).toBe('SUSPENDED');
+    const headers = {
+      'x-humora-company': companyId,
+      'x-humora-session': String(session.body.session.id),
+    };
+    const managed = (id: string) =>
+      request(app!.getHttpServer())
+        .get('/api/v1/tenant-admin/context')
+        .set('Cookie', platformCookie)
+        .set({ ...headers, 'x-humora-company': id });
+    expect((await managed(companyId).expect(200)).body.companyStatus).toBe(
+      'SUSPENDED',
+    );
+    await managed(randomUUID()).expect(403);
+    await managed(companyId).set('x-humora-session', 'expired').expect(403);
     await request(app!.getHttpServer())
       .patch(`/api/v1/platform-admin/companies/${companyId}/status`)
       .set('Cookie', platformCookie)
@@ -939,11 +953,21 @@ describe('Tenant-bound Better Auth OTP', () => {
       .set('Cookie', tenantCookie)
       .expect(200);
 
+    await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/context')
+      .set('Cookie', tenantCookie)
+      .set({
+        ...headers,
+        'x-humora-company': activeTenantId,
+        'x-humora-session': String(tenantSession.body.session.id),
+      })
+      .expect(403);
     const { verifyRelease } = await import('./release-checks.js');
     await verifyRelease(
       app!.getHttpServer(),
       tenantCookie,
       platformCookie,
+      headers,
       companyId,
       migrationPool!,
       async (email) => {
@@ -955,6 +979,55 @@ describe('Tenant-bound Better Auth OTP', () => {
         );
       },
     );
+    const audit = await migrationPool!.query(
+      'SELECT actor_user_id,actor_membership_id FROM public.tenant_audit_events WHERE tenant_id=$1 AND platform_actor_id=$2',
+      [companyId, platformAdminId],
+    );
+    expect(audit.rows).toContainEqual({
+      actor_user_id: platformAdminId,
+      actor_membership_id: null,
+    });
+    const input = { name: 'Temporary', code: 'TMP', active: true };
+    const department = await request(app!.getHttpServer())
+      .post('/api/v1/organization/departments')
+      .set('Cookie', platformCookie)
+      .set(headers)
+      .send(input)
+      .expect(201);
+    const path =
+      '/api/v1/organization/departments/' + String(department.body.id);
+    await managed(activeTenantId).expect(200);
+    await request(app!.getHttpServer())
+      .delete(path)
+      .set('Cookie', platformCookie)
+      .set({ ...headers, 'x-humora-company': activeTenantId })
+      .expect(404);
+    await request(app!.getHttpServer())
+      .put(path)
+      .set('Cookie', platformCookie)
+      .set(headers)
+      .send({ ...input, active: false })
+      .expect(200);
+    await request(app!.getHttpServer())
+      .delete(path)
+      .set('Cookie', platformCookie)
+      .set(headers)
+      .expect(200);
+    await request(app!.getHttpServer())
+      .post('/api/v1/tenant-admin/branches')
+      .set('Cookie', platformCookie)
+      .set({ ...headers, 'x-humora-session': 'stale' })
+      .send({ name: 'Stale', code: 'STALE' })
+      .expect(403);
+    await request(app!.getHttpServer())
+      .get('/api/v1/tenant-admin/branches')
+      .set('Cookie', platformCookie)
+      .set({ ...headers, 'x-humora-company': activeTenantId })
+      .expect(200)
+      .expect((res) => {
+        expect(res.text).not.toContain('Central');
+      });
+    await managed(companyId).expect(200);
     createdCompanyAdminEmails.push(initialAdminEmail);
     await request(app!.getHttpServer())
       .post(`/api/v1/platform-admin/companies/${noAdminTenantId}/invitations`)
@@ -1025,6 +1098,35 @@ describe('Tenant-bound Better Auth OTP', () => {
       .set('Cookie', platformCookie)
       .send({ status: 'ACTIVE' })
       .expect(200);
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/sign-out')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', platformCookie)
+      .expect(200);
+    await managed(companyId).expect(401);
+
+    await requestPlatformOtp(platformAdminEmail);
+    const fresh = sessionCookieHeader(
+      await signInPlatform(platformAdminEmail, await readOtp(platformAdminEmail)),
+    );
+    const freshSession = await request(app!.getHttpServer())
+      .get('/api/v1/auth/get-session')
+      .set('Cookie', fresh)
+      .expect(200);
+    const freshId = String(freshSession.body.session.id);
+    await managed(companyId).set('Cookie', fresh).expect(403);
+    await managed(companyId)
+      .set('Cookie', fresh)
+      .set('x-humora-session', freshId)
+      .expect(200);
+    await migrationPool!.query(
+      "UPDATE public.sessions SET expires_at=now() - interval '1 second' WHERE id=$1",
+      [freshId],
+    );
+    await managed(companyId)
+      .set('Cookie', fresh)
+      .set('x-humora-session', freshId)
+      .expect(401);
   });
 
   it('accepts a pending invitation only after email OTP verification', async () => {

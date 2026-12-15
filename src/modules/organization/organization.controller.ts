@@ -50,7 +50,9 @@ const TenantId = createParamDecorator(
 class CalendarGuard implements CanActivate {
   constructor(private readonly authDb: AuthDatabaseService) {}
   async canActivate(context: ExecutionContext) {
-    const { tenantId, membershipId } = principal(context);
+    const { tenantId, membershipId, companyPermissions } = principal(context);
+    if (companyPermissions)
+      return companyPermissions.includes('tenant.branches.manage');
     const [result] = await this.authDb.$queryRaw<{ allowed: boolean }[]>`
  SELECT humora_app.has_tenant_permission(${tenantId}::uuid,${membershipId},'tenant.branches.manage') AS allowed`;
     return result?.allowed === true;

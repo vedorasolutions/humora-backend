@@ -39,6 +39,8 @@ export class PermissionGuard implements CanActivate {
       if (principal.scope !== 'TENANT') {
         throw new ForbiddenException('Insufficient permissions.');
       }
+      if (principal.companyPermissions)
+        return principal.companyPermissions.includes(requirement.code);
       const result = await this.database.$queryRaw<{ allowed: boolean }[]>`
         SELECT humora_app.has_tenant_permission(
           ${principal.tenantId}::uuid,

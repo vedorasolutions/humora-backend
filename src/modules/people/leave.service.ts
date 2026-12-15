@@ -113,7 +113,7 @@ export async function account(
           cycle,
           typeId,
           kind: 'Credit',
-          actor: s.actor.membershipId,
+          actor: s.actor.actorId,
           reason: 'Scheduled entitlement',
         }));
       posts.push(...missing);
@@ -130,7 +130,7 @@ export async function account(
       name: [e.code, e.firstName, e.lastName].filter(Boolean).join(' '),
       policyId: policy?.id,
       assigned: !!assignment || !!(sync && policy),
-      own: e.membershipId === s.actor.membershipId,
+      own: e.membershipId === s.actor.actorId,
       balances,
     };
   });
@@ -221,11 +221,11 @@ export class LeaveService {
           .flatMap((a) => requests(a, mode === 'monitor' || mode === 'history'))
           .flatMap((a) => {
             const e = people.find((x) => x.id === a.employeeId)!;
-            const own = e.membershipId === p.membershipId;
+            const own = e.membershipId === p.actorId;
             const { review, history, progress: state } = progress(d, s, e, a);
             const decided = a.leaveEvents.some(
               (h) =>
-                h.actor === p.membershipId &&
+                h.actor === p.actorId &&
                 /^(Approve|Reject)/.test(h.action),
             );
             if (
@@ -394,7 +394,7 @@ export class LeaveService {
     return this.access.run(p, 'leave.manage', true, async (tx, s) => {
       const e = await active(tx, s, label(b.employeeId)),
         amount = decimal(b.amount);
-      requireAccess(e.membershipId !== p.membershipId);
+      requireAccess(e.membershipId !== p.actorId);
       const { employees, config } = await account(tx, s, [e], true);
       const balance = employees[0].balances.find((x) => x.type.id === b.typeId);
       check(
@@ -414,7 +414,7 @@ export class LeaveService {
           kind: 'Adjustment',
           amount,
           reason: label(b.reason),
-          actor: p.membershipId,
+          actor: p.actorId,
         },
       });
     });
@@ -424,7 +424,7 @@ export class LeaveService {
     const commit = (meta?: { id: string; filename: string; mime: string }) =>
       this.access.run(p, null, true, async (tx, s) => {
         const tenantId = s.tenantId,
-          actor = p.membershipId,
+          actor = p.actorId,
           employeeId = (await s.self(tx)).id;
         const e = await active(tx, s, employeeId),
           { employees, config } = await account(tx, s, [e], true);
@@ -541,7 +541,7 @@ export class LeaveService {
   decide(p: Actor, id: string, b: Input) {
     return this.access.run(p, null, true, async (tx, s) => {
       const { tenantId } = s,
-        actor = p.membershipId,
+        actor = p.actorId,
         where = identity(tenantId, id);
       const a = await tx.leaveApplication.findUniqueOrThrow({
           where,

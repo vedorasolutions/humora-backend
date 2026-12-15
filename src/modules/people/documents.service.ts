@@ -58,7 +58,7 @@ type Row = Prisma.DocumentGetPayload<{ include: typeof include }>;
 export type Audience = 'mine' | 'company' | { report: string };
 function replaceable(row: Row, p: Actor) {
   const latest = row.versions[0];
-  return latest.uploader === p.membershipId || latest.status === 'Rejected';
+  return latest.uploader === p.actorId || latest.status === 'Rejected';
 }
 async function portalRows(tx: Tx, s: Scope, audience: Audience, id?: string) {
   const me = await s.self(tx);
@@ -142,8 +142,8 @@ function canVerify(s: Scope, row: Row) {
     canChange(s, row) &&
     !row.archived &&
     row.versions[0]?.status === 'Pending' &&
-    row.employee?.membershipId !== s.actor.membershipId &&
-    row.versions[0].uploader !== s.actor.membershipId &&
+    row.employee?.membershipId !== s.actor.actorId &&
+    row.versions[0].uploader !== s.actor.actorId &&
     s.has('documents.verify')
   );
 }
@@ -434,7 +434,7 @@ export class DocumentsService {
               version: (current?.versions[0].version ?? 0) + 1,
               issue,
               expiry,
-              uploader: p.membershipId,
+              uploader: p.actorId,
               status: type.verify ? 'Pending' : 'Not required',
             },
           });
@@ -466,7 +466,7 @@ export class DocumentsService {
           where: { tenantId, id: d.versionId },
           data: {
             status: reject ? 'Rejected' : 'Verified',
-            reviewer: p.membershipId,
+            reviewer: p.actorId,
             rejection: reject ? d.rejection : null,
           },
         });

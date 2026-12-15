@@ -79,6 +79,7 @@ export class Scope {
     return e;
   }
   async linked(tx: Tx) {
+    if (!this.actor.membershipId) return null;
     return tx.employee.findFirst({
       where: {
         ...this.people,
@@ -101,6 +102,7 @@ export class Scope {
   async teamDocuments(tx: Tx) {
     if (!this.has('members.read')) return false;
     if (this.has('documents.read')) return true;
+    if (!this.actor.membershipId) return false;
     // The built-in manager role can review verified files without an HR library grant.
     return !!(await tx.tenantMembershipRole.findFirst({
       where: {
@@ -132,13 +134,15 @@ export class Access {
         const all = permissions.some((p) =>
           ['tenant.members.read_all', 'tenant.branches.manage'].includes(p),
         );
-        const branches = all
-          ? undefined
-          : (
-              await tx.tenantMembershipBranch.findMany({
-                where: { tenantId, membershipId },
-              })
-            ).map((b) => b.branchId);
+        let branches: string[] | undefined;
+        if (!all) {
+          if (!membershipId) throw new ForbiddenException();
+          branches = (
+            await tx.tenantMembershipBranch.findMany({
+              where: { tenantId, membershipId },
+            })
+          ).map((b) => b.branchId);
+        }
         const timeZone =
           (await tx.tenantProfile.findUnique({ where: { tenantId } }))
             ?.timeZone ?? 'UTC';

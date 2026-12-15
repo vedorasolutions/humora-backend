@@ -1,0 +1,1 @@
+ALTER TYPE "session_scope" ADD VALUE 'TENANT_SELECTION';

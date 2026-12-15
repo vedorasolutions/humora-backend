@@ -14,10 +14,19 @@ const allowedAuthRoutes = new Set([
   'POST /api/v1/auth/sign-out',
 ]);
 
+const nestAuthRoutes = new Set([
+  'GET /api/v1/auth/tenant-selection/options',
+  'POST /api/v1/auth/tenant-selection',
+]);
+
 export function registerAuthHandler(app: INestApplication, auth: Auth): void {
   const handler = toNodeHandler(auth);
   app.use((request: Request, response: Response, next: NextFunction) => {
     if (!request.path.startsWith('/api/v1/auth/')) {
+      next();
+      return;
+    }
+    if (nestAuthRoutes.has(`${request.method} ${request.path}`)) {
       next();
       return;
     }

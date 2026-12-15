@@ -150,7 +150,12 @@ membership authentication version changes. M07 adds tenant-scoped branches and
 branch assignments plus four built-in roles. M08 provisions those roles when a
 tenant is created. M09 adds a distinct platform session scope and restricted
 database functions for the seeded Platform Super Admin to provision companies
-with default roles and an initial Tenant Admin invitation.
+with default roles and an initial Tenant Admin invitation. M10 and M11 add a
+restricted tenant-selection session used when one email has multiple active
+company memberships. M12 grants only the database privileges needed to bind
+that session, M13 binds membership discovery to a verified selection session,
+and M14 prevents a platform principal from sharing an email identity with any
+tenant membership.
 
 The migration SQL is stored under `prisma/migrations`; custom SQL for roles,
 row-level security, functions, grants, and constraints is reviewed alongside
@@ -164,28 +169,38 @@ Never use `prisma db push` or `prisma migrate reset` for this project.
 Better Auth `1.7.30` and its matching Prisma adapter are installed. The
 authentication module uses the separate `humora_auth_runtime` database role
 and sends email OTPs and invitation links through the configured SMTP service.
-Password authentication and implicit user sign-up are disabled. The public auth handler
-only exposes OTP request, OTP sign-in, session lookup, and sign-out routes;
-other Better Auth plugin endpoints return 404.
+Password authentication and implicit user sign-up are disabled. The public auth
+handler exposes OTP request, OTP sign-in, session lookup, sign-out, and the two
+tenant-selection routes; other Better Auth plugin endpoints return 404.
 
-Sign-in identifies the tenant before OTP delivery using the
-`x-humora-tenant` header. The verification request must also include
-`tenantSlug` in its body. Accepting an invitation additionally requires the
-one-time raw invitation token in the `x-humora-invitation` header during OTP
-delivery and as `invitationToken` during verification. The database stores
-only the SHA-256 token hash. OTPs expire after five minutes, are stored hashed,
-and are limited to three attempts.
+Company-member sign-in needs only an email address. If it has one active
+company membership, the session is bound to it automatically. If it has
+multiple, a verified email OTP creates a restricted tenant-selection session;
+the user sees only their own active companies and must choose one before any
+tenant API is accessible. Tenant selection is enforced by restricted
+security-definer functions, and pending selection sessions are rejected by
+tenant and platform authorization guards. After OTP verification the backend
+infers whether the account is a tenant member or Platform Super Admin.
+Platform principals cannot have tenant memberships, and the two session scopes
+remain isolated.
+
+Invitation links retain the tenant slug internally so an invited user can
+accept the correct invitation without entering a slug. Accepting an invitation
+also requires the one-time raw invitation token in the
+`x-humora-invitation` header during OTP delivery and as `invitationToken`
+during verification. The database stores only the SHA-256 token hash. OTPs
+expire after five minutes, are stored hashed, and are limited to three attempts.
 
 Sessions are bound to one tenant membership, expire after 30 minutes of
 inactivity, and are capped at a 12-hour absolute lifetime. Session creation
 fails closed if the tenant or membership cannot be resolved. Tenant membership
 and invitation eligibility is checked by a restricted security-definer
-function; the auth runtime role cannot directly read tenant membership or
+functions; the auth runtime role cannot directly read tenant membership or
 invitation tables. Protected tenant APIs use the session and permission
 guards, and tenant-scoped database operations must use
 `DatabaseService.withTenant()` so PostgreSQL row-level security receives a
 transaction-local tenant context. Authentication routes remain limited to the
-four endpoints listed above.
+documented endpoints listed above.
 
 ## Tenant administration
 
@@ -199,7 +214,8 @@ pnpm db:seed:super-admin
 
 The seed command is idempotent and uses `MIGRATION_DATABASE_URL`. It refuses
 to transfer platform privileges if an administrator already exists for a
-different email. Sign in at `/login` using the Platform admin option. Company
+different email. Sign in at `/login` using the seeded administrator email and
+its one-time email code. Company
 creation provisions the tenant, four default roles, an HQ branch, and an
 initial Tenant Admin invitation in one database transaction. The internal
 `pnpm tenant:provision` script remains available for recovery/testing only.

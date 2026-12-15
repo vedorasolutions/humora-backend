@@ -59,6 +59,7 @@ enum SystemAdministratorStatus {
 enum SessionScope {
   TENANT
   PLATFORM
+  TENANT_SELECTION
 
   @@map("session_scope")
 }

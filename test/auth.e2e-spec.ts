@@ -44,19 +44,25 @@ migrationUrl.pathname = '/humora_test';
 const inviterId = `auth_inviter_${randomUUID()}`;
 const platformAdminId = `auth_platform_admin_${randomUUID()}`;
 const platformAdminEmail = `platform-${randomUUID()}@example.invalid`;
+const mixedPlatformAdminId = `auth_mixed_platform_admin_${randomUUID()}`;
+const mixedPlatformAdminEmail = `mixed-platform-${randomUUID()}@example.invalid`;
 const activeUserId = `auth_active_${randomUUID()}`;
 const invitedUserId = `auth_invited_${randomUUID()}`;
 const managerUserId = `auth_manager_${randomUUID()}`;
 const activeTenantId = randomUUID();
 const invitedTenantId = randomUUID();
 const noAdminTenantId = randomUUID();
+const secondActiveTenantId = randomUUID();
 const activeMembershipId = `auth_membership_${randomUUID()}`;
 const invitedMembershipId = `auth_membership_${randomUUID()}`;
 const managerMembershipId = `auth_membership_${randomUUID()}`;
+const secondActiveMembershipId = `auth_membership_${randomUUID()}`;
+const mixedPlatformMembershipId = `auth_membership_${randomUUID()}`;
 const activeRoleId = `auth_role_${randomUUID()}`;
 const activeBranchId = randomUUID();
 const managerBranchId = randomUUID();
 const invitedBranchId = randomUUID();
+const secondActiveTenantSlug = `auth-${randomUUID().slice(0, 8)}`;
 const activeEmail = `auth-${randomUUID()}@example.invalid`;
 const invitedEmail = `auth-${randomUUID()}@example.invalid`;
 const managerEmail = `auth-${randomUUID()}@example.invalid`;
@@ -83,6 +89,14 @@ class AuthTestController {
   @Get('members')
   @RequireTenantPermission('tenant.members.read')
   getMembers(@Req() request: AuthenticatedRequest) {
+    const principal = request.authContext;
+    return {
+      tenantId: principal?.scope === 'TENANT' ? principal.tenantId : null,
+    };
+  }
+
+  @Get('context')
+  getContext(@Req() request: AuthenticatedRequest) {
     const principal = request.authContext;
     return {
       tenantId: principal?.scope === 'TENANT' ? principal.tenantId : null,
@@ -155,6 +169,11 @@ async function seedFixtures(): Promise<void> {
       [invitedUserId, invitedEmail, 'Auth test invited user'],
       [managerUserId, managerEmail, 'Auth test manager'],
       [platformAdminId, platformAdminEmail, 'Auth test platform admin'],
+      [
+        mixedPlatformAdminId,
+        mixedPlatformAdminEmail,
+        'Auth test mixed platform admin',
+      ],
     ]) {
       await migrationPool.query(
         `INSERT INTO public.users
@@ -167,14 +186,18 @@ async function seedFixtures(): Promise<void> {
     await migrationPool.query(
       `INSERT INTO public.system_administrators
          (user_id, status, auth_version, created_at, updated_at)
-       VALUES ($1, 'ACTIVE', 1, statement_timestamp(), statement_timestamp())`,
-      [platformAdminId],
+       VALUES
+         ($1, 'ACTIVE', 1, statement_timestamp(), statement_timestamp()),
+         ($2, 'ACTIVE', 1, statement_timestamp(), statement_timestamp())`,
+      [platformAdminId, mixedPlatformAdminId],
     );
     await migrationPool.query(
       `INSERT INTO public.system_role_assignments
          (user_id, role_id, granted_by_user_id, created_at)
-       VALUES ($1, 'system_platform_admin', $1, statement_timestamp())`,
-      [platformAdminId],
+       VALUES
+         ($1, 'system_platform_admin', $1, statement_timestamp()),
+         ($2, 'system_platform_admin', $2, statement_timestamp())`,
+      [platformAdminId, mixedPlatformAdminId],
     );
 
     await migrationPool.query(
@@ -183,7 +206,8 @@ async function seedFixtures(): Promise<void> {
        VALUES
          ($1, $2, 'Auth active fixture', 'ACTIVE', statement_timestamp(), statement_timestamp()),
          ($3, $4, 'Auth invitation fixture', 'ACTIVE', statement_timestamp(), statement_timestamp()),
-         ($5, $6, 'Auth company without admin', 'ACTIVE', statement_timestamp(), statement_timestamp())`,
+         ($5, $6, 'Auth company without admin', 'ACTIVE', statement_timestamp(), statement_timestamp()),
+         ($7, $8, 'Auth second fixture', 'ACTIVE', statement_timestamp(), statement_timestamp())`,
       [
         activeTenantId,
         activeTenantSlug,
@@ -191,6 +215,8 @@ async function seedFixtures(): Promise<void> {
         invitedTenantSlug,
         noAdminTenantId,
         noAdminTenantSlug,
+        secondActiveTenantId,
+        secondActiveTenantSlug,
       ],
     );
     await migrationPool.query(
@@ -214,7 +240,9 @@ async function seedFixtures(): Promise<void> {
        VALUES
          ($1, $2, $3, 'ACTIVE', 4, statement_timestamp(), statement_timestamp()),
          ($4, $5, $6, 'INVITED', 1, statement_timestamp(), statement_timestamp()),
-         ($7, $2, $8, 'ACTIVE', 1, statement_timestamp(), statement_timestamp())`,
+         ($7, $2, $8, 'ACTIVE', 1, statement_timestamp(), statement_timestamp()),
+         ($9, $10, $3, 'ACTIVE', 2, statement_timestamp(), statement_timestamp()),
+         ($11, $2, $12, 'ACTIVE', 1, statement_timestamp(), statement_timestamp())`,
       [
         activeMembershipId,
         activeTenantId,
@@ -224,6 +252,10 @@ async function seedFixtures(): Promise<void> {
         invitedUserId,
         managerMembershipId,
         managerUserId,
+        secondActiveMembershipId,
+        secondActiveTenantId,
+        mixedPlatformMembershipId,
+        mixedPlatformAdminId,
       ],
     );
     await migrationPool.query(
@@ -351,7 +383,7 @@ async function readInvitationToken(email: string): Promise<string> {
 
 async function requestOtp(
   email: string,
-  tenantSlug: string,
+  tenantSlug?: string,
   token?: string,
 ): Promise<void> {
   if (!app) {
@@ -359,8 +391,10 @@ async function requestOtp(
   }
   const otpRequest = request(app.getHttpServer())
     .post('/api/v1/auth/email-otp/send-verification-otp')
-    .set('Origin', 'http://localhost:3000')
-    .set('x-humora-tenant', tenantSlug);
+    .set('Origin', 'http://localhost:3000');
+  if (tenantSlug) {
+    otpRequest.set('x-humora-tenant', tenantSlug);
+  }
   if (token) {
     otpRequest.set('x-humora-invitation', token);
   }
@@ -369,28 +403,19 @@ async function requestOtp(
   });
 }
 
-async function requestPlatformOtp(email: string): Promise<void> {
-  if (!app) {
-    throw new Error('The test application has not been initialized.');
-  }
-  await request(app.getHttpServer())
-    .post('/api/v1/auth/email-otp/send-verification-otp')
-    .set('Origin', 'http://localhost:3000')
-    .set('x-humora-auth-scope', 'platform')
-    .send({ email, type: 'sign-in' })
-    .expect(200, { success: true });
-}
-
 async function signIn(
   email: string,
   otp: string,
-  tenantSlug: string,
+  tenantSlug?: string,
   token?: string,
 ) {
   if (!app) {
     throw new Error('The test application has not been initialized.');
   }
-  const payload: Record<string, string> = { email, otp, tenantSlug };
+  const payload: Record<string, string> = { email, otp };
+  if (tenantSlug) {
+    payload.tenantSlug = tenantSlug;
+  }
   if (token) {
     payload.invitationToken = token;
   }
@@ -398,17 +423,6 @@ async function signIn(
     .post('/api/v1/auth/sign-in/email-otp')
     .set('Origin', 'http://localhost:3000')
     .send(payload)
-    .expect(200);
-}
-
-async function signInPlatform(email: string, otp: string) {
-  if (!app) {
-    throw new Error('The test application has not been initialized.');
-  }
-  return request(app.getHttpServer())
-    .post('/api/v1/auth/sign-in/email-otp')
-    .set('Origin', 'http://localhost:3000')
-    .send({ email, otp, authScope: 'platform' })
     .expect(200);
 }
 
@@ -464,13 +478,14 @@ afterAll(async () => {
         `SELECT id FROM public.users
          WHERE id = ANY($1::text[]) OR email = ANY($2::citext[])`,
         [
-          [inviterId, platformAdminId],
+          [inviterId, platformAdminId, mixedPlatformAdminId],
           [
             activeEmail,
             invitedEmail,
             managerEmail,
             issuedEmail,
             platformAdminEmail,
+            mixedPlatformAdminEmail,
             platformInviteEmail,
             initialAdminEmail,
             ...createdCompanyAdminEmails,
@@ -497,6 +512,7 @@ afterAll(async () => {
             `%${managerEmail}%`,
             `%${issuedEmail}%`,
             `%${platformAdminEmail}%`,
+            `%${mixedPlatformAdminEmail}%`,
             `%${platformInviteEmail}%`,
             `%${initialAdminEmail}%`,
             ...createdCompanyAdminEmails.map((email) => `%${email}%`),
@@ -514,6 +530,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -525,6 +542,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -540,6 +558,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -551,6 +570,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -562,6 +582,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -573,6 +594,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -584,6 +606,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -595,6 +618,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -606,6 +630,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -617,6 +642,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -628,6 +654,7 @@ afterAll(async () => {
             activeTenantId,
             invitedTenantId,
             noAdminTenantId,
+            secondActiveTenantId,
             ...createdCompanyIds,
           ],
         ],
@@ -761,8 +788,8 @@ describe('Tenant-bound Better Auth OTP', () => {
     const stored = await migrationPool!.query(
       `SELECT tenant_id, membership_id, auth_version,
               expires_at <= absolute_expires_at AS bounded
-       FROM public.sessions WHERE user_id = $1`,
-      [activeUserId],
+       FROM public.sessions WHERE id = $1 AND user_id = $2`,
+      [sessionResponse.body.session.id, activeUserId],
     );
     expect(stored.rows).toEqual([
       {
@@ -782,17 +809,107 @@ describe('Tenant-bound Better Auth OTP', () => {
       .expect(401);
   });
 
-  it('creates companies, sends invitations, and isolates platform sessions', async () => {
+  it('signs into a sole active company using only the email address', async () => {
+    await requestOtp(managerEmail);
+    const otp = await readOtp(managerEmail);
+    const signInResponse = await signIn(managerEmail, otp);
+    const cookie = sessionCookieHeader(signInResponse);
+
+    const session = await request(app!.getHttpServer())
+      .get('/api/v1/auth/get-session')
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(session.body.session).toMatchObject({
+      scope: 'TENANT',
+      tenantId: activeTenantId,
+      membershipId: managerMembershipId,
+    });
+  });
+
+  it('requires a verified email before listing and selecting multiple companies', async () => {
+    const unknownEmail = `unknown-${randomUUID()}@example.invalid`;
     const sentCount = sentOtpEmails.length;
-    await requestPlatformOtp(activeEmail);
+    await requestOtp(unknownEmail);
     expect(sentOtpEmails).toHaveLength(sentCount);
 
-    await requestPlatformOtp(platformAdminEmail);
+    await requestOtp(activeEmail);
+    const otp = await readOtp(activeEmail);
+    const signInResponse = await signIn(activeEmail, otp);
+    const cookie = sessionCookieHeader(signInResponse);
+    const session = await request(app!.getHttpServer())
+      .get('/api/v1/auth/get-session')
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(session.body.session).toMatchObject({
+      scope: 'TENANT_SELECTION',
+      tenantId: null,
+      membershipId: null,
+    });
+
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/context')
+      .set('Cookie', cookie)
+      .expect(401);
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth/tenant-selection/options')
+      .expect(401);
+
+    const options = await request(app!.getHttpServer())
+      .get('/api/v1/auth/tenant-selection/options')
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(options.body).toEqual([
+      {
+        id: activeTenantId,
+        slug: activeTenantSlug,
+        name: 'Auth active fixture',
+      },
+      {
+        id: secondActiveTenantId,
+        slug: secondActiveTenantSlug,
+        name: 'Auth second fixture',
+      },
+    ]);
+
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/tenant-selection')
+      .set('Cookie', cookie)
+      .send({ tenantId: noAdminTenantId })
+      .expect(403);
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/tenant-selection')
+      .set('Cookie', cookie)
+      .send({ tenantId: secondActiveTenantId })
+      .expect(201, { success: true });
+
+    const selectedSession = await request(app!.getHttpServer())
+      .get('/api/v1/auth/get-session')
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(selectedSession.body.session).toMatchObject({
+      scope: 'TENANT',
+      tenantId: secondActiveTenantId,
+      membershipId: secondActiveMembershipId,
+      authVersion: 2,
+    });
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth-test/context')
+      .set('Cookie', cookie)
+      .expect(200, { tenantId: secondActiveTenantId });
+    await request(app!.getHttpServer())
+      .get('/api/v1/auth/tenant-selection/options')
+      .set('Cookie', cookie)
+      .expect(401);
+  });
+
+  it('creates companies, sends invitations, and isolates platform sessions', async () => {
+    const sentCount = sentOtpEmails.length;
+    await requestOtp(mixedPlatformAdminEmail);
+    expect(sentOtpEmails).toHaveLength(sentCount);
+
+    await requestOtp(platformAdminEmail);
     const platformOtp = await readOtp(platformAdminEmail);
-    const platformSignIn = await signInPlatform(
-      platformAdminEmail,
-      platformOtp,
-    );
+    const platformSignIn = await signIn(platformAdminEmail, platformOtp);
     const platformCookie = sessionCookieHeader(platformSignIn);
     const session = await request(app!.getHttpServer())
       .get('/api/v1/auth/get-session')
@@ -1105,9 +1222,9 @@ describe('Tenant-bound Better Auth OTP', () => {
       .expect(200);
     await managed(companyId).expect(401);
 
-    await requestPlatformOtp(platformAdminEmail);
+    await requestOtp(platformAdminEmail);
     const fresh = sessionCookieHeader(
-      await signInPlatform(platformAdminEmail, await readOtp(platformAdminEmail)),
+      await signIn(platformAdminEmail, await readOtp(platformAdminEmail)),
     );
     const freshSession = await request(app!.getHttpServer())
       .get('/api/v1/auth/get-session')

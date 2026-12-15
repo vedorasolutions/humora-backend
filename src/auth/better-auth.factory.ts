@@ -23,6 +23,15 @@ interface TenantMembership {
   auth_version: number;
 }
 
+interface TenantLoginContext {
+  membership_count: number;
+  tenant_id: string | null;
+  tenant_slug: string | null;
+  tenant_name: string | null;
+  membership_id: string | null;
+  auth_version: number | null;
+}
+
 interface PlatformPrincipal {
   user_id: string;
   auth_version: number;
@@ -43,26 +52,23 @@ function bodyString(
   return body[key];
 }
 
-function authScopeFromRequest(
-  context: AuthEndpointContext | null | undefined,
-): 'platform' | 'invalid' | undefined {
-  const scope = context?.request?.headers
-    .get('x-humora-auth-scope')
-    ?.trim()
-    .toLowerCase();
-  if (!scope) {
-    return undefined;
-  }
-  return scope === 'platform' ? 'platform' : 'invalid';
+function bodyHas(
+  context: AuthEndpointContext | null,
+  key: string,
+): boolean {
+  const body: unknown = context?.body;
+  return isRecord(body) && Object.hasOwn(body, key);
+}
+
+function isTenantSlug(slug: string): boolean {
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug);
 }
 
 function tenantSlugFromRequest(
   context: AuthEndpointContext | null | undefined,
 ): string | undefined {
   const slug = context?.request?.headers.get('x-humora-tenant')?.trim();
-  return slug && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug)
-    ? slug
-    : undefined;
+  return slug && isTenantSlug(slug) ? slug : undefined;
 }
 
 function invitationTokenFromRequest(
@@ -105,15 +111,34 @@ async function mayRequestOtp(
   return rows.length > 0;
 }
 
-async function mayRequestPlatformOtp(
+async function mayRequestOtpByEmail(
   database: PrismaClient,
   email: string,
 ): Promise<boolean> {
-  const rows = await database.$queryRaw<PlatformPrincipal[]>`
-    SELECT user_id, auth_version
-    FROM humora_app.resolve_platform_login_context(${email}::citext)
-  `;
-  return rows.length > 0;
+  const user = await database.user.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+  if (!user) {
+    return false;
+  }
+  const [platformPrincipals, tenantMemberships, activeMemberships] =
+    await Promise.all([
+      database.$queryRaw<PlatformPrincipal[]>`
+        SELECT user_id, auth_version
+        FROM humora_app.resolve_platform_login_context(${email}::citext)
+      `,
+      database.$queryRaw<{ has_membership: boolean }[]>`
+        SELECT humora_app.has_tenant_membership(${user.id}) AS has_membership
+      `,
+      database.$queryRaw<{ eligible: boolean }[]>`
+        SELECT humora_app.has_active_tenant_membership(${user.id}) AS eligible
+      `,
+    ]);
+  if (platformPrincipals.length > 0) {
+    return tenantMemberships[0]?.has_membership === false;
+  }
+  return activeMemberships[0]?.eligible === true;
 }
 
 async function resolvePlatformPrincipal(
@@ -222,27 +247,22 @@ export function createBetterAuth(
           if (type !== 'sign-in') {
             return;
           }
-          const authScope = authScopeFromRequest(context);
           const tenantSlug = tenantSlugFromRequest(context);
+          const hasTenantHeader =
+            context?.request?.headers.has('x-humora-tenant') ?? false;
+          const hasAuthScopeHeader =
+            context?.request?.headers.has('x-humora-auth-scope') ?? false;
           const invitationToken = invitationTokenFromRequest(context);
-          if (authScope === 'invalid') {
-            return;
-          }
-          if (authScope === 'platform') {
-            if (
-              tenantSlug ||
-              invitationToken ||
-              !(await mayRequestPlatformOtp(database, email))
-            ) {
-              return;
-            }
-            await configuration.sendVerificationOTP(email, otp);
+          if (hasAuthScopeHeader) {
             return;
           }
 
           if (
-            !tenantSlug ||
-            !(await mayRequestOtp(database, email, tenantSlug, invitationToken))
+            (hasTenantHeader && !tenantSlug) ||
+            (invitationToken && !tenantSlug) ||
+            !(await (tenantSlug
+              ? mayRequestOtp(database, email, tenantSlug, invitationToken)
+              : mayRequestOtpByEmail(database, email)))
           ) {
             return;
           }
@@ -254,9 +274,15 @@ export function createBetterAuth(
       session: {
         create: {
           before: async (session, context) => {
-            const authScope = bodyString(context, 'authScope');
             const tenantSlug = bodyString(context, 'tenantSlug');
             const invitationToken = bodyString(context, 'invitationToken');
+            const hasTenantSlug = bodyHas(context, 'tenantSlug');
+            if (bodyHas(context, 'authScope')) {
+              throw APIError.from('UNAUTHORIZED', {
+                code: 'UNAUTHORIZED',
+                message: 'Invalid sign-in details.',
+              });
+            }
 
             const user = await database.user.findUnique({
               where: { id: session.userId },
@@ -277,19 +303,24 @@ export function createBetterAuth(
                 ? absoluteExpiresAt
                 : session.expiresAt;
 
-            if (authScope === 'platform') {
-              if (tenantSlug || invitationToken) {
-                throw APIError.from('UNAUTHORIZED', {
-                  code: 'UNAUTHORIZED',
-                  message: 'Invalid sign-in details.',
-                });
-              }
-              const platformPrincipal = await resolvePlatformPrincipal(
-                database,
-                session.userId,
-                user.email,
-              );
-              if (!platformPrincipal) {
+            const platformPrincipal = await resolvePlatformPrincipal(
+              database,
+              session.userId,
+              user.email,
+            );
+            if (platformPrincipal) {
+              const tenantMembership = await database.$queryRaw<
+                { has_membership: boolean }[]
+              >`
+                SELECT humora_app.has_tenant_membership(
+                  ${session.userId}
+                ) AS has_membership
+              `;
+              if (
+                hasTenantSlug ||
+                invitationToken ||
+                tenantMembership[0]?.has_membership !== false
+              ) {
                 throw APIError.from('UNAUTHORIZED', {
                   code: 'UNAUTHORIZED',
                   message: 'Invalid sign-in details.',
@@ -308,10 +339,65 @@ export function createBetterAuth(
             }
 
             if (
-              authScope !== undefined ||
-              !tenantSlug ||
-              !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(tenantSlug)
+              (hasTenantSlug &&
+                (!tenantSlug || !isTenantSlug(tenantSlug))) ||
+              (!hasTenantSlug && invitationToken)
             ) {
+              throw APIError.from('UNAUTHORIZED', {
+                code: 'UNAUTHORIZED',
+                message: 'Invalid sign-in details.',
+              });
+            }
+
+            if (!tenantSlug) {
+              const rows = await database.$queryRaw<TenantLoginContext[]>`
+                SELECT membership_count, tenant_id, tenant_slug, tenant_name,
+                       membership_id, auth_version
+                FROM humora_app.resolve_tenant_sign_in_context(
+                  ${session.userId}
+                )
+              `;
+              const signInContext = rows[0];
+              if (!signInContext || signInContext.membership_count === 0) {
+                throw APIError.from('UNAUTHORIZED', {
+                  code: 'UNAUTHORIZED',
+                  message: 'Invalid sign-in details.',
+                });
+              }
+              if (signInContext.membership_count === 1) {
+                if (
+                  !signInContext.tenant_id ||
+                  !signInContext.membership_id ||
+                  signInContext.auth_version == null
+                ) {
+                  throw APIError.from('UNAUTHORIZED', {
+                    code: 'UNAUTHORIZED',
+                    message: 'Invalid sign-in details.',
+                  });
+                }
+                return {
+                  data: {
+                    scope: 'TENANT',
+                    tenantId: signInContext.tenant_id,
+                    membershipId: signInContext.membership_id,
+                    authVersion: signInContext.auth_version,
+                    absoluteExpiresAt,
+                    expiresAt,
+                  },
+                };
+              }
+              if (signInContext.membership_count > 1) {
+                return {
+                  data: {
+                    scope: 'TENANT_SELECTION',
+                    tenantId: null,
+                    membershipId: null,
+                    authVersion: 1,
+                    absoluteExpiresAt,
+                    expiresAt,
+                  },
+                };
+              }
               throw APIError.from('UNAUTHORIZED', {
                 code: 'UNAUTHORIZED',
                 message: 'Invalid sign-in details.',

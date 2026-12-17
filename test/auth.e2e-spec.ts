@@ -945,6 +945,7 @@ describe('Tenant-bound Better Auth OTP', () => {
     createdCompanyIds.push(companyId);
     expect(tenantSlug).toMatch(/^platform-test-company-[0-9a-f]{8}$/);
     expect(created.body.status).toBe('ACTIVE');
+    expect(created.body.invitationSent).toBe(true);
 
     const companyRows = await request(app!.getHttpServer())
       .get('/api/v1/platform-admin/companies')

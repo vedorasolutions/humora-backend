@@ -18,6 +18,11 @@ export class AuthService {
     this.auth = createBetterAuth(database, {
       secret: config.get('BETTER_AUTH_SECRET', { infer: true }),
       baseURL: config.get('BETTER_AUTH_URL', { infer: true }),
+      fixedOtpEmail:
+        config.get('NODE_ENV', { infer: true }) === 'development' &&
+        config.get('DEV_SUPER_ADMIN_FIXED_OTP', { infer: true })
+          ? config.get('SUPER_ADMIN_EMAIL', { infer: true })?.toLowerCase()
+          : undefined,
       trustedOrigins: config
         .get('CORS_ORIGINS', { infer: true })
         .split(',')

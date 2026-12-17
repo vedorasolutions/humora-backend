@@ -120,8 +120,19 @@ export class PlatformAdminService {
       throw new Error('Company provisioning returned no result.');
     }
 
-    await this.mail.sendInvitation(adminEmail, slug, rawToken);
-    return { ...company, adminEmail, invitationExpiresAt: expiresAt };
+    let invitationSent = true;
+    try {
+      await this.mail.sendInvitation(adminEmail, slug, rawToken);
+    } catch {
+      // Provisioning has committed. The pending invitation can be resent.
+      invitationSent = false;
+    }
+    return {
+      ...company,
+      adminEmail,
+      invitationExpiresAt: expiresAt,
+      invitationSent,
+    };
   }
 
   async updateCompanyStatus(

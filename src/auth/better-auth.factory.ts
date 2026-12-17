@@ -14,6 +14,7 @@ export interface BetterAuthConfiguration {
   secret: string;
   baseURL: string;
   trustedOrigins: readonly string[];
+  fixedOtpEmail?: string;
   sendVerificationOTP: (email: string, otp: string) => Promise<void>;
 }
 
@@ -52,10 +53,7 @@ function bodyString(
   return body[key];
 }
 
-function bodyHas(
-  context: AuthEndpointContext | null,
-  key: string,
-): boolean {
+function bodyHas(context: AuthEndpointContext | null, key: string): boolean {
   const body: unknown = context?.body;
   return isRecord(body) && Object.hasOwn(body, key);
 }
@@ -243,6 +241,11 @@ export function createBetterAuth(
         expiresIn: 300,
         storeOTP: 'hashed',
         rateLimit: { window: 300, max: 3 },
+        generateOTP: ({ email, type }) =>
+          type === 'sign-in' &&
+          email.toLowerCase() === configuration.fixedOtpEmail
+            ? '123456'
+            : undefined,
         sendVerificationOTP: async ({ email, otp, type }, context) => {
           if (type !== 'sign-in') {
             return;
@@ -266,7 +269,9 @@ export function createBetterAuth(
           ) {
             return;
           }
-          await configuration.sendVerificationOTP(email, otp);
+          if (email.toLowerCase() !== configuration.fixedOtpEmail) {
+            await configuration.sendVerificationOTP(email, otp);
+          }
         },
       }),
     ],
@@ -339,8 +344,7 @@ export function createBetterAuth(
             }
 
             if (
-              (hasTenantSlug &&
-                (!tenantSlug || !isTenantSlug(tenantSlug))) ||
+              (hasTenantSlug && (!tenantSlug || !isTenantSlug(tenantSlug))) ||
               (!hasTenantSlug && invitationToken)
             ) {
               throw APIError.from('UNAUTHORIZED', {

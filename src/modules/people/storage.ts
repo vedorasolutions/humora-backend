@@ -1,7 +1,7 @@
 import { Injectable, StreamableFile, NotFoundException } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { mkdir, writeFile, unlink, readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { resolve, extname } from 'node:path';
 import { DatabaseService } from '../../database/database.service.js';
 import { check, uuid } from './access.js';
@@ -95,18 +95,29 @@ export class Storage {
       const referenced = await this.db
         .withTenant(tenant, (tx) =>
           photo
-            ? tx.employee.count({ where: { tenantId: tenant, photoId: id } })
+            ? Promise.all([
+                tx.employee.count({ where: { tenantId: tenant, photoId: id } }),
+                tx.payslipBranding.count({
+                  where: { tenantId: tenant, logoId: id },
+                }),
+              ]).then((counts) => counts.reduce((a, b) => a + b, 0))
             : Promise.all([
                 tx.documentVersion.count({ where: { tenantId: tenant, id } }),
                 tx.leaveApplication.count({
                   where: { tenantId: tenant, fileId: id },
                 }),
-              ]).then(([documents, leaves]) => documents + leaves),
+                tx.payslip.count({ where: { tenantId: tenant, fileId: id } }),
+              ]).then((counts) => counts.reduce((a, b) => a + b, 0)),
         )
         .catch(() => 1);
       if (!referenced) await unlink(target);
       throw error;
     }
+  }
+  async read(tenant: string, id: string) {
+    return readFile(path(tenant, id)).catch(() => {
+      throw new NotFoundException('File unavailable.');
+    });
   }
   async open(
     tenant: string,
@@ -114,14 +125,18 @@ export class Storage {
     mime: string,
     filename: string,
     preview: boolean,
+    expectedDigest?: string,
   ) {
     check(
       !preview || ['image/jpeg', 'image/png', 'application/pdf'].includes(mime),
       'Preview unavailable.',
     );
-    const bytes = await readFile(path(tenant, id)).catch(() => {
-      throw new NotFoundException('File unavailable.');
-    });
+    const bytes = await this.read(tenant, id);
+    check(
+      !expectedDigest ||
+        createHash('sha256').update(bytes).digest('hex') === expectedDigest,
+      'File integrity check failed.',
+    );
     return new StreamableFile(bytes, {
       type: mime,
       disposition:

@@ -1,3 +1,8 @@
+import { AttendanceModule } from './modules/attendance/attendance.module.js';
+import { PayrollOutputsModule } from './modules/payroll-outputs/payroll-outputs.module.js';
+import { PayrollModule } from './modules/payroll/payroll.module.js';
+import { SalaryModule } from './modules/salary/salary.module.js';
+import { FormulaModule } from './modules/formulas/formulas.module.js';
 import { OrganizationModule } from './modules/organization/organization.module.js';
 import { Module } from '@nestjs/common';
 import { PeopleModule } from './modules/people/people.module.js';
@@ -56,6 +61,11 @@ import { PlatformAdminModule } from './modules/platform-admin/platform-admin.mod
     TenantAdminModule,
     PeopleModule,
     OrganizationModule,
+    FormulaModule,
+    SalaryModule,
+    PayrollModule,
+    PayrollOutputsModule,
+    AttendanceModule,
     PlatformAdminModule,
     HealthModule,
   ],

@@ -14,7 +14,7 @@ export interface BetterAuthConfiguration {
   secret: string;
   baseURL: string;
   trustedOrigins: readonly string[];
-  fixedOtpEmail?: string;
+  fixedDevelopmentOtp?: boolean;
   sendVerificationOTP: (email: string, otp: string) => Promise<void>;
 }
 
@@ -241,9 +241,8 @@ export function createBetterAuth(
         expiresIn: 300,
         storeOTP: 'hashed',
         rateLimit: { window: 300, max: 3 },
-        generateOTP: ({ email, type }) =>
-          type === 'sign-in' &&
-          email.toLowerCase() === configuration.fixedOtpEmail
+        generateOTP: ({ type }) =>
+          type === 'sign-in' && configuration.fixedDevelopmentOtp
             ? '123456'
             : undefined,
         sendVerificationOTP: async ({ email, otp, type }, context) => {
@@ -269,7 +268,7 @@ export function createBetterAuth(
           ) {
             return;
           }
-          if (email.toLowerCase() !== configuration.fixedOtpEmail) {
+          if (!configuration.fixedDevelopmentOtp) {
             await configuration.sendVerificationOTP(email, otp);
           }
         },

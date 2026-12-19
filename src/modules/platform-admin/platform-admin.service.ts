@@ -6,6 +6,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { ConfigService } from '@nestjs/config';
+import type { EnvironmentVariables } from '../../config/environment.validation.js';
 import type { PlatformAuthenticatedContext } from '../../auth/auth-context.js';
 import {
   createInvitationToken,
@@ -55,7 +57,30 @@ export class PlatformAdminService {
   constructor(
     private readonly database: AuthDatabaseService,
     private readonly mail: MailService,
+    private readonly config: ConfigService<EnvironmentVariables, true>,
   ) {}
+
+  private get approveImmediately(): boolean {
+    return this.config.get('NODE_ENV', { infer: true }) === 'development';
+  }
+
+  private async approveInvitation(
+    transaction: Prisma.TransactionClient,
+    tokenHash: string,
+    email: string,
+  ): Promise<void> {
+    const accepted = await transaction.$queryRaw<{ membership_id: string }[]>`
+      SELECT membership_id
+      FROM humora_app.accept_tenant_invitation(
+        ${tokenHash}, ${email}::citext
+      )
+    `;
+    if (!accepted.length) {
+      throw new BadRequestException(
+        'Tenant Admin invitation could not be approved.',
+      );
+    }
+  }
 
   async listCompanies() {
     const companies = await this.database.$queryRaw<CompanyRow[]>`
@@ -96,7 +121,8 @@ export class PlatformAdminService {
 
     let rows: CompanyStatusRow[];
     try {
-      rows = await this.database.$queryRaw<CompanyStatusRow[]>`
+      rows = await this.database.$transaction(async (transaction) => {
+        const created = await transaction.$queryRaw<CompanyStatusRow[]>`
         SELECT * FROM humora_app.platform_create_company(
           ${principal.userId},
           ${tenantId}::uuid,
@@ -111,7 +137,12 @@ export class PlatformAdminService {
           ${expiresAt}::timestamptz,
           ${auditId}::uuid
         )
-      `;
+        `;
+        if (this.approveImmediately && created.length) {
+          await this.approveInvitation(transaction, tokenHash, adminEmail);
+        }
+        return created;
+      });
     } catch (error) {
       this.translateDatabaseError(error);
     }
@@ -120,17 +151,20 @@ export class PlatformAdminService {
       throw new Error('Company provisioning returned no result.');
     }
 
-    let invitationSent = true;
-    try {
-      await this.mail.sendInvitation(adminEmail, slug, rawToken);
-    } catch {
-      // Provisioning has committed. The pending invitation can be resent.
-      invitationSent = false;
+    let invitationSent = false;
+    if (!this.approveImmediately) {
+      try {
+        await this.mail.sendInvitation(adminEmail, slug, rawToken);
+        invitationSent = true;
+      } catch {
+        // Provisioning has committed. The pending invitation can be resent.
+      }
     }
     return {
       ...company,
       adminEmail,
-      invitationExpiresAt: expiresAt,
+      invitationExpiresAt: this.approveImmediately ? null : expiresAt,
+      adminApproved: this.approveImmediately,
       invitationSent,
     };
   }
@@ -173,7 +207,8 @@ export class PlatformAdminService {
     const { rawToken, tokenHash, expiresAt } = createInvitationToken();
     let rows: InvitationRow[];
     try {
-      rows = await this.database.$queryRaw<InvitationRow[]>`
+      rows = await this.database.$transaction(async (transaction) => {
+        const created = await transaction.$queryRaw<InvitationRow[]>`
         SELECT * FROM humora_app.platform_invite_tenant_admin(
           ${principal.userId},
           ${tenantId}::uuid,
@@ -186,7 +221,12 @@ export class PlatformAdminService {
           ${expiresAt}::timestamptz,
           ${randomUUID()}::uuid
         )
-      `;
+        `;
+        if (this.approveImmediately && created.length) {
+          await this.approveInvitation(transaction, tokenHash, adminEmail);
+        }
+        return created;
+      });
     } catch (error) {
       this.translateDatabaseError(error);
     }
@@ -195,14 +235,17 @@ export class PlatformAdminService {
     if (!invitation) {
       throw new NotFoundException('Company not found.');
     }
-    await this.mail.sendInvitation(
-      adminEmail,
-      invitation.tenant_slug,
-      rawToken,
-    );
+    if (!this.approveImmediately) {
+      await this.mail.sendInvitation(
+        adminEmail,
+        invitation.tenant_slug,
+        rawToken,
+      );
+    }
     return {
       id: invitation.invitation_id,
-      expiresAt: invitation.expires_at,
+      expiresAt: this.approveImmediately ? null : invitation.expires_at,
+      adminApproved: this.approveImmediately,
       email: adminEmail,
     };
   }
@@ -214,7 +257,8 @@ export class PlatformAdminService {
     const { rawToken, tokenHash, expiresAt } = createInvitationToken();
     let rows: ResentInvitationRow[];
     try {
-      rows = await this.database.$queryRaw<ResentInvitationRow[]>`
+      rows = await this.database.$transaction(async (transaction) => {
+        const created = await transaction.$queryRaw<ResentInvitationRow[]>`
         SELECT * FROM humora_app.platform_resend_tenant_admin_invitation(
           ${principal.userId},
           ${tenantId}::uuid,
@@ -222,7 +266,16 @@ export class PlatformAdminService {
           ${expiresAt}::timestamptz,
           ${randomUUID()}::uuid
         )
-      `;
+        `;
+        if (this.approveImmediately && created.length) {
+          await this.approveInvitation(
+            transaction,
+            tokenHash,
+            created[0].email,
+          );
+        }
+        return created;
+      });
     } catch (error) {
       this.translateDatabaseError(error);
     }
@@ -233,14 +286,17 @@ export class PlatformAdminService {
       );
     }
 
-    await this.mail.sendInvitation(
-      invitation.email,
-      invitation.tenant_slug,
-      rawToken,
-    );
+    if (!this.approveImmediately) {
+      await this.mail.sendInvitation(
+        invitation.email,
+        invitation.tenant_slug,
+        rawToken,
+      );
+    }
     return {
       id: invitation.invitation_id,
-      expiresAt: invitation.expires_at,
+      expiresAt: this.approveImmediately ? null : invitation.expires_at,
+      adminApproved: this.approveImmediately,
     };
   }
 

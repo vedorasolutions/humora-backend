@@ -78,6 +78,19 @@ export class Scope {
     if (!e) throw new NotFoundException('Employee not found.');
     return e;
   }
+  async ownsEmployee(tx: Tx, employee: { membershipId: string | null }) {
+    if (!employee.membershipId) return false;
+    if (employee.membershipId === this.actor.membershipId) return true;
+    if (!this.actor.companyPermissions) return false;
+    return !!(await tx.tenantMembership.findFirst({
+      where: {
+        tenantId: this.tenantId,
+        id: employee.membershipId,
+        userId: this.actor.userId,
+      },
+      select: { id: true },
+    }));
+  }
   async linked(tx: Tx) {
     if (!this.actor.membershipId) return null;
     return tx.employee.findFirst({
@@ -125,38 +138,43 @@ export class Access {
     permission: string | null,
     write: boolean,
     fn: (tx: Tx, s: Scope) => Promise<T>,
+    timeout?: number,
   ) {
     const { tenantId, membershipId } = actor;
     const { permissions } = await this.admin.context(actor);
     try {
-      return await this.db.withTenant(tenantId, async (tx) => {
-        if (write) await serialize(tx, tenantId);
-        const all = permissions.some((p) =>
-          ['tenant.members.read_all', 'tenant.branches.manage'].includes(p),
-        );
-        let branches: string[] | undefined;
-        if (!all) {
-          if (!membershipId) throw new ForbiddenException();
-          branches = (
-            await tx.tenantMembershipBranch.findMany({
-              where: { tenantId, membershipId },
-            })
-          ).map((b) => b.branchId);
-        }
-        const timeZone =
-          (await tx.tenantProfile.findUnique({ where: { tenantId } }))
-            ?.timeZone ?? 'UTC';
-        const s = new Scope(
-          actor,
-          permissions,
-          branches,
-          new Date(
-            new Intl.DateTimeFormat('sv-SE', { timeZone }).format(new Date()),
-          ),
-        );
-        if (permission !== null) s.need(permission);
-        return fn(tx, s);
-      });
+      return await this.db.withTenant(
+        tenantId,
+        async (tx) => {
+          if (write) await serialize(tx, tenantId);
+          const all = permissions.some((p) =>
+            ['tenant.members.read_all', 'tenant.branches.manage'].includes(p),
+          );
+          let branches: string[] | undefined;
+          if (!all) {
+            if (!membershipId) throw new ForbiddenException();
+            branches = (
+              await tx.tenantMembershipBranch.findMany({
+                where: { tenantId, membershipId },
+              })
+            ).map((b) => b.branchId);
+          }
+          const timeZone =
+            (await tx.tenantProfile.findUnique({ where: { tenantId } }))
+              ?.timeZone ?? 'UTC';
+          const s = new Scope(
+            actor,
+            permissions,
+            branches,
+            new Date(
+              new Intl.DateTimeFormat('sv-SE', { timeZone }).format(new Date()),
+            ),
+          );
+          if (permission !== null) s.need(permission);
+          return fn(tx, s);
+        },
+        timeout,
+      );
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError) {
         if (e.code === 'P2002')

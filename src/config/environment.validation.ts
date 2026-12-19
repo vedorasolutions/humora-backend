@@ -68,9 +68,6 @@ export class EnvironmentVariables {
   @IsEmail()
   SUPER_ADMIN_EMAIL?: string;
 
-  @IsBoolean()
-  DEV_SUPER_ADMIN_FIXED_OTP = false;
-
   @IsString()
   @MinLength(1)
   CORS_ORIGINS = 'http://localhost:3000';
@@ -117,10 +114,6 @@ export function validateEnvironment(
     SMTP_USER: parseOptionalString(config.SMTP_USER),
     SMTP_PASSWORD: parseOptionalString(config.SMTP_PASSWORD),
     SUPER_ADMIN_EMAIL: parseOptionalString(config.SUPER_ADMIN_EMAIL),
-    DEV_SUPER_ADMIN_FIXED_OTP: parseBoolean(
-      config.DEV_SUPER_ADMIN_FIXED_OTP,
-      false,
-    ),
   };
   const environment = plainToInstance(EnvironmentVariables, parsedConfig, {
     enableImplicitConversion: false,

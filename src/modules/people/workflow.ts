@@ -9,7 +9,8 @@ import {
 } from './access.js';
 import { flag, label, type Input } from './leave.math.js';
 
-type Stage = { primary: string; fallback: string };
+export type ApprovalStage = { primary: string; fallback: string };
+type Stage = ApprovalStage;
 type Flow = {
   name: string;
   stages: Stage[];
@@ -40,7 +41,7 @@ export function monitor(s: Scope) {
   return s.has('leave.manage') && s.has('leave.approve');
 }
 
-export async function directory(tx: Tx, s: Scope) {
+export async function directory(tx: Tx, s: Scope, permission = approve) {
   const tenantId = s.tenantId;
   const roles = await tx.tenantRole.findMany({
     where: { tenantId },
@@ -50,6 +51,7 @@ export async function directory(tx: Tx, s: Scope) {
     where: { tenantId, status: 'ACTIVE' },
     select: {
       id: true,
+      userId: true,
       branches: { select: { branchId: true } },
       roleAssignments: { select: { roleId: true } },
       employee: {
@@ -82,7 +84,17 @@ export async function directory(tx: Tx, s: Scope) {
     const name = e
       ? [e.code, e.firstName, e.lastName].filter(Boolean).join(' ')
       : (grants[0]?.name ?? 'Member') + ' / ' + m.id.slice(-8);
-    return [{ id: m.id, name, e, covers, authorized: has(approve), grants }];
+    return [
+      {
+        id: m.id,
+        userId: m.userId,
+        name,
+        e,
+        covers,
+        authorized: has(permission),
+        grants,
+      },
+    ];
   });
   const options = [
     ...standard.map((name) => ({ id: name, name })),
@@ -90,7 +102,7 @@ export async function directory(tx: Tx, s: Scope) {
       .filter(
         (r) =>
           !r.isSystem &&
-          r.permissions.some((p) => p.permissionCode === approve),
+          r.permissions.some((p) => p.permissionCode === permission),
       )
       .map((r) => ({ id: 'role/' + r.id, name: 'Role / ' + r.name })),
     ...users
@@ -159,16 +171,39 @@ export async function workflows(tx: Tx, s: Scope, b?: Input) {
     : tx.leaveWorkflow.create({ data: { tenantId, ...data } });
 }
 
-function resolve(d: Directory, e: Subject, a: LeaveApplication, f: Flow) {
+export function resolveApprovalStage(
+  d: Directory,
+  e: Subject,
+  excluded: string[],
+  stage: ApprovalStage,
+  permission: string,
+  options: {
+    allowManagerWithoutPermission?: boolean;
+    defaultAdminFallback?: boolean;
+    override?: string;
+  } = {},
+) {
   const pool = d.users.filter(
-    (u) => u.id !== a.actor && u.id !== e.membershipId && u.covers(e.branchId),
+    (u) =>
+      !excluded.includes(u.id) &&
+      u.id !== e.membershipId &&
+      u.covers(e.branchId),
   );
   const manual = pool.filter((u) => u.authorized);
   const pick = (key: string) =>
     pool.filter((u) => {
-      if (key === manager) return !!u.e && u.e.id === e.managerId;
+      if (key === manager)
+        return (
+          (u.authorized || options.allowManagerWithoutPermission) &&
+          !!u.e &&
+          u.e.id === e.managerId
+        );
       if (key === head)
-        return !!e.departmentId && u.e?.headsDepartmentId === e.departmentId;
+        return (
+          (u.authorized || options.allowManagerWithoutPermission) &&
+          !!e.departmentId &&
+          u.e?.headsDepartmentId === e.departmentId
+        );
       if (!u.authorized) return false;
       if (key === 'user/' + u.id) return true;
       return u.grants.some((r) =>
@@ -176,28 +211,38 @@ function resolve(d: Directory, e: Subject, a: LeaveApplication, f: Flow) {
           ? (key === hr && r.code === 'HR_ADMIN') ||
             (key === admin && r.code === 'TENANT_ADMIN')
           : key === 'role/' + r.id &&
-            r.permissions.some((p) => p.permissionCode === approve),
+            r.permissions.some((p) => p.permissionCode === permission),
       );
     });
-  const stage = f.stages[f.index];
-  // Keep the resolved role distinct from a person who happens to hold that role.
   const keys = [
-    f.override ? 'user/' + f.override : stage.primary,
+    options.override ? 'user/' + options.override : stage.primary,
     stage.fallback,
-    admin,
-  ];
+    ...(options.defaultAdminFallback ? [admin] : []),
+  ].filter(Boolean);
   const match = keys
     .map((key) => ({ key, users: pick(key) }))
     .find((group) => group.users.length);
   const assigned = match?.users ?? [];
-  const canReview = (s: Scope) => {
-    const actor = s.actor.actorId;
-    if (actor === a.actor || actor === e.membershipId) return false;
-    if (s.actor.companyPermissions)
-      return (match?.key ?? admin) === admin && s.has('leave.approve');
-    return assigned.some((u) => u.id === actor);
+  const adminRoute = match?.key === admin || (!match && keys.includes(admin));
+  return {
+    assigned,
+    manual,
+    adminRoute,
+    canReview: (s: Scope) => {
+      const actor = s.actor.actorId;
+      if (excluded.includes(actor) || actor === e.membershipId) return false;
+      if (s.actor.companyPermissions)
+        return adminRoute && s.has(permission.replace(/^tenant\./, ''));
+      return assigned.some((u) => u.id === actor);
+    },
   };
-  return { assigned, manual, canReview };
+}
+function resolve(d: Directory, e: Subject, a: LeaveApplication, f: Flow) {
+  return resolveApprovalStage(d, e, [a.actor], f.stages[f.index], approve, {
+    allowManagerWithoutPermission: true,
+    defaultAdminFallback: true,
+    override: f.override,
+  });
 }
 function fresh(cancellation: boolean): Flow {
   return {

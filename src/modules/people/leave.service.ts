@@ -1,3 +1,4 @@
+import { assertAttendanceOpen } from '../attendance/attendance-lock.js';
 import {
   requests,
   workflows,
@@ -225,8 +226,7 @@ export class LeaveService {
             const { review, history, progress: state } = progress(d, s, e, a);
             const decided = a.leaveEvents.some(
               (h) =>
-                h.actor === p.actorId &&
-                /^(Approve|Reject)/.test(h.action),
+                h.actor === p.actorId && /^(Approve|Reject)/.test(h.action),
             );
             if (
               (mode === 'inbox' && !review) ||
@@ -467,6 +467,7 @@ export class LeaveService {
           'Dates overlap another application.',
         );
         if (preview) return { days, available };
+        await assertAttendanceOpen(tx, tenantId, employeeId, start, end);
         check(
           !available || available.gte(days),
           'Insufficient available leave.',
@@ -576,6 +577,7 @@ export class LeaveService {
             'Ineligible employee.',
           );
       }
+      await assertAttendanceOpen(tx, tenantId, employeeId, a.start, a.end);
       const revision = a.leaveEvents.length + 1;
       const step =
         action === 'Request cancellation'

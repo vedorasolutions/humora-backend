@@ -28,13 +28,17 @@ export class DatabaseService extends PrismaClient implements OnModuleDestroy {
   async withTenant<T>(
     tenantId: string,
     operation: (transaction: Prisma.TransactionClient) => Promise<T>,
+    timeout?: number,
   ): Promise<T> {
-    return this.$transaction(async (transaction) => {
-      await transaction.$queryRaw`
+    return this.$transaction(
+      async (transaction) => {
+        await transaction.$queryRaw`
         SELECT set_config('humora.tenant_id', ${tenantId}, true)
       `;
-      return operation(transaction);
-    });
+        return operation(transaction);
+      },
+      timeout === undefined ? undefined : { timeout },
+    );
   }
 
   async onModuleDestroy(): Promise<void> {

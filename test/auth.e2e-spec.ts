@@ -922,10 +922,21 @@ describe('Tenant-bound Better Auth OTP', () => {
     expect(sessionResponse.body.session.membershipId).toBe(activeMembershipId);
     expect(sessionResponse.body.session.authVersion).toBe(4);
 
-    await request(app!.getHttpServer())
+    const sessionId = sessionResponse.body.session.id as string;
+    await migrationPool!.query(
+      "UPDATE public.sessions SET expires_at = now() + interval '19 minutes', absolute_expires_at = now() + interval '25 minutes' WHERE id = $1",
+      [sessionId],
+    );
+    const refreshed = await request(app!.getHttpServer())
       .get('/api/v1/auth-test/members')
       .set('Cookie', cookieHeader)
       .expect(200, { tenantId: activeTenantId });
+    expect(refreshed.headers['set-cookie']).toBeDefined();
+    const renewed = await migrationPool!.query<{ bounded: boolean }>(
+      "SELECT expires_at <= absolute_expires_at AND expires_at >= absolute_expires_at - interval '1 millisecond' AS bounded FROM public.sessions WHERE id = $1",
+      [sessionId],
+    );
+    expect(renewed.rows[0]?.bounded).toBe(true);
     await request(app!.getHttpServer())
       .get('/api/v1/auth-test/settings')
       .set('Cookie', cookieHeader)

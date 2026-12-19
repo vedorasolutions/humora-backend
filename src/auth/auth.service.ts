@@ -1,4 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { APIError } from 'better-auth/api';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request } from 'express';
 import { ConfigService } from '@nestjs/config';
 import type { Auth } from 'better-auth';
 import type { EnvironmentVariables } from '../config/environment.validation.js';
@@ -26,5 +29,25 @@ export class AuthService {
         .map((origin) => origin.trim()),
       sendVerificationOTP: (email, otp) => mail.sendSignInCode(email, otp),
     });
+  }
+
+  async sessionForRequest(request: Request) {
+    try {
+      const result = await this.auth.api.getSession({
+        headers: fromNodeHeaders(request.headers),
+        returnHeaders: true,
+      });
+      // Forward renewed cookies when session retrieval happens inside a protected endpoint.
+      const cookies = result.headers.getSetCookie();
+      if (cookies.length) {
+        request.res?.append('Set-Cookie', cookies);
+      }
+      return result.response;
+    } catch (error) {
+      if (error instanceof APIError && error.statusCode === 401) {
+        throw new UnauthorizedException();
+      }
+      throw error;
+    }
   }
 }

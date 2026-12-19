@@ -5,7 +5,6 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { fromNodeHeaders } from 'better-auth/node';
 import { AuthDatabaseService } from '../database/auth-database.service.js';
 import { AuthService } from './auth.service.js';
 import type { AuthenticatedRequest } from './auth-context.js';
@@ -36,9 +35,7 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const sessionData = await this.auth.auth.api.getSession({
-      headers: fromNodeHeaders(request.headers),
-    });
+    const sessionData = await this.auth.sessionForRequest(request);
     if (!sessionData) {
       throw new UnauthorizedException();
     }

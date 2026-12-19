@@ -8,7 +8,6 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { fromNodeHeaders } from 'better-auth/node';
 import type { Request } from 'express';
 import { AuthDatabaseService } from '../database/auth-database.service.js';
 import { AuthService } from './auth.service.js';
@@ -43,9 +42,7 @@ async function getSelectionPrincipal(
   auth: AuthService,
   request: Request,
 ): Promise<TenantSelectionPrincipal> {
-  const data = await auth.auth.api.getSession({
-    headers: fromNodeHeaders(request.headers),
-  });
+  const data = await auth.sessionForRequest(request);
   const rawSession: unknown = data?.session;
   const rawUser: unknown = data?.user;
   if (!isRecord(rawSession) || !isRecord(rawUser)) {
@@ -107,14 +104,9 @@ export class TenantSelectionController {
 
   @Post()
   @ApiOperation({ summary: 'Bind the verified session to one active company' })
-  async selectTenant(
-    @Req() request: Request,
-    @Body() input: SelectTenantDto,
-  ) {
+  async selectTenant(@Req() request: Request, @Body() input: SelectTenantDto) {
     const principal = await getSelectionPrincipal(this.auth, request);
-    const selection = await this.database.$queryRaw<
-      { tenant_id: string }[]
-    >`
+    const selection = await this.database.$queryRaw<{ tenant_id: string }[]>`
       SELECT tenant_id
       FROM humora_app.bind_tenant_selection_session(
         ${principal.sessionId},

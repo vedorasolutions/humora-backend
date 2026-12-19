@@ -100,6 +100,46 @@ export class PlatformAdminService {
     }));
   }
 
+  async dashboard() {
+    const [employees, users, activity] = await Promise.all([
+      this.database.$queryRaw<{ tenant_id: string; employee_count: number }[]>`
+        SELECT * FROM humora_app.platform_employee_counts()
+      `,
+      this.database.$queryRaw<{ count: number }[]>`
+        SELECT humora_app.platform_active_users() AS count
+      `,
+      this.database.$queryRaw<
+        {
+          id: string;
+          action: string;
+          target_tenant_id: string | null;
+          created_at: Date;
+          metadata: { status?: string } | null;
+        }[]
+      >`
+        SELECT id, action, target_tenant_id, created_at, metadata
+        FROM public.system_audit_events
+        WHERE action IN ('system.tenants.created', 'system.tenants.admin_invited',
+          'system.tenants.invitation_resent', 'system.tenants.status_updated')
+        ORDER BY created_at DESC, id DESC LIMIT 8
+      `,
+    ]);
+    return {
+      employeeCounts: employees.map((row) => ({
+        companyId: row.tenant_id,
+        count: row.employee_count,
+      })),
+      activeUsers: users[0].count,
+      activity: activity.map((row) => ({
+        id: row.id,
+        action: row.action,
+        companyId: row.target_tenant_id,
+        createdAt: row.created_at,
+        status: row.metadata?.status,
+      })),
+    };
+  }
+
   async createCompany(
     principal: PlatformAuthenticatedContext,
     input: CreateCompanyDto,

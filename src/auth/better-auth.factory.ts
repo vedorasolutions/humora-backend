@@ -434,12 +434,15 @@ export function createBetterAuth(
           },
         },
         update: {
-          before: async (session) => {
-            if (!session.id) {
+          before: async (session, context) => {
+            // Better Auth refreshes sessions by token with a partial update payload.
+            const sessionId =
+              session.id ?? context?.context.session?.session.id;
+            if (!sessionId) {
               return false;
             }
             const existing = await database.session.findUnique({
-              where: { id: session.id },
+              where: { id: sessionId },
               select: { absoluteExpiresAt: true },
             });
             if (

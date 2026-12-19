@@ -47,6 +47,15 @@ export class PlatformAdminController {
     return this.service.listCompanies();
   }
 
+  @Get('dashboard')
+  @RequireSystemPermission('system.tenants.read')
+  @ApiOperation({
+    summary: 'Get aggregate company metrics and recent activity',
+  })
+  dashboard() {
+    return this.service.dashboard();
+  }
+
   @Post()
   @RequireSystemPermission('system.tenants.create')
   @ApiOperation({ summary: 'Create a company and invite its Tenant Admin' })

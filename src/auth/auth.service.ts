@@ -22,7 +22,8 @@ export class AuthService {
       secret: config.get('BETTER_AUTH_SECRET', { infer: true }),
       baseURL: config.get('BETTER_AUTH_URL', { infer: true }),
       fixedDevelopmentOtp:
-        config.get('NODE_ENV', { infer: true }) === 'development',
+        config.get('NODE_ENV', { infer: true }) === 'development' ||
+        config.get('ENABLE_FIXED_OTP', { infer: true }),
       trustedOrigins: config
         .get('CORS_ORIGINS', { infer: true })
         .split(',')

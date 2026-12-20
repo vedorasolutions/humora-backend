@@ -1,4 +1,6 @@
 NODE_ENV=development
+# Enable only for temporary demo environments with synthetic data.
+ENABLE_FIXED_OTP=false
 PORT=4000
 CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 POSTGRES_DB=humora_dev

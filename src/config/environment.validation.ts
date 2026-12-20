@@ -38,6 +38,9 @@ export class EnvironmentVariables {
   @IsUrl({ protocols: ['http', 'https'], require_tld: false })
   BETTER_AUTH_URL!: string;
 
+  @IsBoolean()
+  ENABLE_FIXED_OTP = false;
+
   @IsString()
   @MinLength(1)
   SMTP_HOST!: string;
@@ -111,6 +114,7 @@ export function validateEnvironment(
         ? Number(config.SMTP_PORT)
         : config.SMTP_PORT,
     SMTP_SECURE: parseBoolean(config.SMTP_SECURE, false),
+    ENABLE_FIXED_OTP: parseBoolean(config.ENABLE_FIXED_OTP, false),
     SMTP_USER: parseOptionalString(config.SMTP_USER),
     SMTP_PASSWORD: parseOptionalString(config.SMTP_PASSWORD),
     SUPER_ADMIN_EMAIL: parseOptionalString(config.SUPER_ADMIN_EMAIL),

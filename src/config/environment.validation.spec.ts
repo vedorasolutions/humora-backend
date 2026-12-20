@@ -27,6 +27,21 @@ describe('validateEnvironment', () => {
     expect(validated.SMTP_SECURE).toBe(false);
   });
 
+  it('defaults fixed OTP to false and parses the explicit demo setting', () => {
+    expect(validateEnvironment(validConfig).ENABLE_FIXED_OTP).toBe(false);
+    expect(
+      validateEnvironment({ ...validConfig, ENABLE_FIXED_OTP: 'true' })
+        .ENABLE_FIXED_OTP,
+    ).toBe(true);
+    expect(
+      validateEnvironment({ ...validConfig, ENABLE_FIXED_OTP: 'false' })
+        .ENABLE_FIXED_OTP,
+    ).toBe(false);
+    expect(() =>
+      validateEnvironment({ ...validConfig, ENABLE_FIXED_OTP: 'maybe' }),
+    ).toThrow('Invalid environment configuration: ENABLE_FIXED_OTP');
+  });
+
   it('rejects invalid port values', () => {
     expect(() =>
       validateEnvironment({ ...validConfig, PORT: 'not-a-port' }),

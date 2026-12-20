@@ -240,7 +240,10 @@ export function createBetterAuth(
         allowedAttempts: 3,
         expiresIn: 300,
         storeOTP: 'hashed',
-        rateLimit: { window: 300, max: 3 },
+        rateLimit: {
+          window: 300,
+          max: configuration.fixedDevelopmentOtp ? 100 : 3,
+        },
         generateOTP: ({ type }) =>
           type === 'sign-in' && configuration.fixedDevelopmentOtp
             ? '123456'

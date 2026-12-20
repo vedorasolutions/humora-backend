@@ -30,7 +30,8 @@
     "db:generate": "prisma generate",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
-    "infra:status": "docker compose ps"
+    "infra:status": "docker compose ps",
+    "db:migrate:render": "node scripts/migrate-render.mjs"
   },
   "dependencies": {
     "@better-auth/prisma-adapter": "1.7.30",

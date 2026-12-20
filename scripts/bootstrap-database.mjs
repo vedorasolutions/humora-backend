@@ -7,7 +7,7 @@ import dotenv from 'dotenv';
 import { Pool } from 'pg';
 
 const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
-const environmentPath = join(backendDirectory, '.env');
+const environmentPath = join(backendDirectory, process.env.HUMORA_ENV_FILE || '.env');
 function urlWithCredentials(baseUrl, username, password) {
   const url = new URL(baseUrl);
   url.username = username;
@@ -40,12 +40,15 @@ function passwordFromUrl(connectionString, name) {
 }
 
 async function configureLoginRole(client, roleName, password) {
-  const role = await client.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [
+  const role = await client.query('SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1', [
     roleName,
   ]);
+  if (role.rows.some((row) => row.rolsuper || row.rolbypassrls)) {
+    throw new Error(`${roleName} must not have superuser or BYPASSRLS privileges.`);
+  }
   const statement = await client.query(
     `SELECT format(
-      '${role.rows.length === 0 ? 'CREATE' : 'ALTER'} ROLE %I WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD %L',
+      '${role.rows.length === 0 ? 'CREATE' : 'ALTER'} ROLE %I WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD %L',
       $1::text,
       $2::text
     ) AS sql`,
@@ -90,7 +93,7 @@ async function appendMissingEnvironment(path, existing, values) {
 
 async function bootstrap() {
   if (!existsSync(environmentPath)) {
-    throw new Error('Copy config.example to .env first.');
+    throw new Error(`Create ${environmentPath} from config.example first.`);
   }
   const settings = dotenv.parse(await readFile(environmentPath));
   const migrationUrl = settings.MIGRATION_DATABASE_URL;
@@ -128,7 +131,7 @@ async function bootstrap() {
   const pool = new Pool({
     connectionString: migrationUrl,
     max: 1,
-    connectionTimeoutMillis: 1_000,
+    connectionTimeoutMillis: 5_000,
     application_name: 'humora-database-bootstrap',
   });
 
@@ -146,16 +149,17 @@ async function bootstrap() {
 
     await configureLoginRole(pool, 'humora_runtime', runtimePassword);
     await configureLoginRole(pool, 'humora_auth_runtime', authPassword);
-    await ensureTestDatabase(
-      pool,
-      'humora_test',
-      decodeURIComponent(new URL(migrationUrl).username),
-    );
+    const databaseNames = [decodeURIComponent(migrationDatabase.pathname.slice(1))];
+    if (settings.NODE_ENV !== 'production') {
+      await ensureTestDatabase(
+        pool,
+        'humora_test',
+        decodeURIComponent(new URL(migrationUrl).username),
+      );
+      databaseNames.push('humora_test');
+    }
 
-    for (const databaseName of [
-      decodeURIComponent(migrationDatabase.pathname.slice(1)),
-      'humora_test',
-    ]) {
+    for (const databaseName of databaseNames) {
       for (const roleName of ['humora_runtime', 'humora_auth_runtime']) {
         await grantDatabaseConnect(pool, databaseName, roleName);
       }

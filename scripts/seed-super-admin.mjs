@@ -16,7 +16,7 @@ async function loadEnvFile(filename) {
   return dotenv.parse(await readFile(fullPath));
 }
 
-const rootEnv = await loadEnvFile('.env');
+const rootEnv = await loadEnvFile(process.env.HUMORA_ENV_FILE || '.env');
 
 const migrationUrl =
   process.env.MIGRATION_DATABASE_URL || rootEnv.MIGRATION_DATABASE_URL;

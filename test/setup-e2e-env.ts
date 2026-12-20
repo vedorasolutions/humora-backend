@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import dotenv from 'dotenv';
 
-const env = dotenv.parse(readFileSync('.env'));
+const env = dotenv.parse(readFileSync(process.env.HUMORA_ENV_FILE || '.env'));
 function testDatabase(value: string, role: string) {
   const url = new URL(value);
   if (url.username !== role) throw new Error('Unexpected test database role.');

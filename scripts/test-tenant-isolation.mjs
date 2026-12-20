@@ -8,7 +8,7 @@ import { Pool } from 'pg';
 
 const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
 const runtimeEnvironment = dotenv.parse(
-  await readFile(join(backendDirectory, '.env')),
+  await readFile(join(backendDirectory, process.env.HUMORA_ENV_FILE || '.env')),
 );
 for (const key of ['DATABASE_URL', 'AUTH_DATABASE_URL']) {
   const url = new URL(runtimeEnvironment[key]);

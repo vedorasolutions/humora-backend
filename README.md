@@ -244,3 +244,47 @@ company, invite an initial Tenant Admin for a company without one, and resend a
 pending Tenant Admin invitation. Platform sessions have
 no tenant ID or membership and are rejected by tenant-scoped APIs. They do not
 grant access to tenant business records.
+
+
+## Render PostgreSQL deployment
+
+Render's managed database administrator cannot create a role with `BYPASSRLS`.
+Use `pnpm db:migrate:render` for a fresh Render database. It stages a
+managed-PostgreSQL version of the migrations and applies it using Prisma.
+The original migration history is retained for self-managed development databases.
+The managed version keeps forced row-level security and grants explicit row
+policies to the migration administrator and the non-login security-definer role.
+Existing table and column grants still constrain the function owner, and the two
+runtime roles retain their tenant-scoped policies.
+
+From the backend directory, create a separate ignored `.env.render` containing
+`NODE_ENV=production`, `MIGRATION_DATABASE_URL` (Render's external database URL)
+and `SUPER_ADMIN_EMAIL`. Use the same database administrator for later migrations.
+Do not reuse a development encryption key or runtime database credentials for a
+fresh production database.
+
+```bash
+export HUMORA_ENV_FILE=.env.render
+pnpm install --frozen-lockfile
+pnpm db:bootstrap
+pnpm db:generate
+pnpm db:migrate:render
+pnpm db:seed:super-admin
+pnpm build
+unset HUMORA_ENV_FILE
+```
+
+Bootstrap writes the restricted runtime URLs and secrets to `.env.render` and
+skips creating the test database in production. Copy the generated credentials
+into Render's environment settings, replacing the external database hostname
+with the internal database hostname for the deployed service. Set the remaining
+application variables from `config.example`, including SMTP credentials, CORS,
+Redis and persistent storage. Keep the generated encryption and authentication
+secrets across deployments.
+
+Use `pnpm install --frozen-lockfile --prod=false && pnpm db:generate && pnpm build`
+as the Render build command, `pnpm db:migrate:render` as the pre-deploy command,
+and `pnpm start:prod` as the start command. The pre-deploy command reads
+`MIGRATION_DATABASE_URL` from the Render service environment. Continue using
+`pnpm db:migrate:render` for subsequent deployments of this database so Prisma
+uses the same managed migration history.

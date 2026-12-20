@@ -37,7 +37,7 @@ import { DatabaseService } from '../src/database/database.service.js';
 
 const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
 const migrationEnvironment = dotenv.parse(
-  await readFile(join(backendDirectory, '.env')),
+  await readFile(join(backendDirectory, process.env.HUMORA_ENV_FILE || '.env')),
 );
 if (!migrationEnvironment.MIGRATION_DATABASE_URL) {
   throw new Error('MIGRATION_DATABASE_URL is required for end-to-end tests.');

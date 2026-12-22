@@ -9,7 +9,7 @@ export interface ReadinessResponse {
   status: 'ok' | 'unavailable';
   dependencies: {
     postgres: DependencyStatus;
-    redis: DependencyStatus;
+    redis: DependencyStatus | 'disabled';
   };
 }
 
@@ -28,9 +28,11 @@ export class HealthService {
   async ready(): Promise<ReadinessResponse> {
     const [postgres, redis] = await Promise.all([
       this.checkDependency('postgres', () => this.database.ping()),
-      this.checkDependency('redis', () => this.redis.ping()),
+      this.redis.enabled === false
+        ? ('disabled' as const)
+        : this.checkDependency('redis', () => this.redis.ping()),
     ]);
-    const healthy = postgres === 'up' && redis === 'up';
+    const healthy = postgres === 'up' && redis !== 'down';
 
     return {
       status: healthy ? 'ok' : 'unavailable',
@@ -49,7 +51,7 @@ export class HealthService {
         new Promise<never>((_, reject) => {
           timeout = setTimeout(
             () => reject(new Error('Health check timed out')),
-            2_000,
+            process.env.NODE_ENV === 'production' ? 10_000 : 2_000,
           );
         }),
       ]);

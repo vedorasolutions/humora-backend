@@ -1,0 +1,9 @@
+[build]
+  command = "MIGRATION_DATABASE_URL=postgresql://unused:unused@localhost:5432/unused pnpm db:generate && pnpm build"
+  publish = "netlify-public"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[server]
+  region = "fra"

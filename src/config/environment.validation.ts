@@ -28,7 +28,10 @@ export class EnvironmentVariables {
   @IsUrl({ protocols: ['postgresql'], require_tld: false })
   AUTH_DATABASE_URL!: string;
 
-  @IsUrl({ protocols: ['redis'], require_tld: false })
+  @IsBoolean()
+  REDIS_ENABLED = true;
+
+  @IsUrl({ protocols: ['redis', 'rediss'], require_tld: false })
   REDIS_URL!: string;
 
   @IsString()
@@ -113,6 +116,7 @@ export function validateEnvironment(
       typeof config.SMTP_PORT === 'string'
         ? Number(config.SMTP_PORT)
         : config.SMTP_PORT,
+    REDIS_ENABLED: parseBoolean(config.REDIS_ENABLED, true),
     SMTP_SECURE: parseBoolean(config.SMTP_SECURE, false),
     ENABLE_FIXED_OTP: parseBoolean(config.ENABLE_FIXED_OTP, false),
     SMTP_USER: parseOptionalString(config.SMTP_USER),
@@ -139,6 +143,7 @@ export function validateEnvironment(
 
   if (
     environment.NODE_ENV === 'production' &&
+    !environment.ENABLE_FIXED_OTP &&
     (!environment.SMTP_USER || !environment.SMTP_PASSWORD)
   ) {
     throw new Error('Production SMTP credentials must be configured.');

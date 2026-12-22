@@ -12,3 +12,5 @@ prisma/*.db-journal
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+.netlify/

@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { Pool } from 'pg';
+import { hashPassword } from 'better-auth/crypto';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import {
@@ -47,6 +48,8 @@ migrationUrl.pathname = '/humora_test';
 
 const inviterId = `auth_inviter_${randomUUID()}`;
 const platformAdminId = `auth_platform_admin_${randomUUID()}`;
+const mobileLoginNumber = '919876543210';
+const platformPassword = 'TestAdmin@1234';
 const platformAdminEmail = `platform-${randomUUID()}@example.invalid`;
 const mixedPlatformAdminId = `auth_mixed_platform_admin_${randomUUID()}`;
 const mixedPlatformAdminEmail = `mixed-platform-${randomUUID()}@example.invalid`;
@@ -200,6 +203,23 @@ async function seedFixtures(): Promise<void> {
       );
     }
 
+    await migrationPool.query(
+      'UPDATE public.users SET login_mobile = $1 WHERE id = $2',
+      [mobileLoginNumber, activeUserId],
+    );
+    const platformPasswordHash = await hashPassword(platformPassword);
+    await migrationPool.query(
+      `INSERT INTO public.accounts (id, account_id, provider_id, user_id, password, created_at, updated_at)
+       VALUES ($1, $2, 'credential', $2, $5, statement_timestamp(), statement_timestamp()),
+              ($3, $4, 'credential', $4, $5, statement_timestamp(), statement_timestamp())`,
+      [
+        randomUUID(),
+        platformAdminId,
+        randomUUID(),
+        mixedPlatformAdminId,
+        platformPasswordHash,
+      ],
+    );
     await migrationPool.query(
       `INSERT INTO public.system_administrators
          (user_id, status, auth_version, created_at, updated_at)
@@ -813,6 +833,10 @@ afterAll(async () => {
         ],
       );
       await migrationPool.query(
+        'DELETE FROM public.accounts WHERE user_id = ANY($1::text[])',
+        [userIds],
+      );
+      await migrationPool.query(
         'DELETE FROM public.users WHERE id = ANY($1::text[])',
         [userIds],
       );
@@ -1071,9 +1095,9 @@ describe('Tenant-bound Better Auth OTP', () => {
     await requestOtp(unknownEmail);
     expect(sentOtpEmails).toHaveLength(sentCount);
 
-    await requestOtp(activeEmail);
+    await requestOtp('+91 98765 43210');
     const otp = await readOtp(activeEmail);
-    const signInResponse = await signIn(activeEmail, otp);
+    const signInResponse = await signIn(mobileLoginNumber, otp);
     const cookie = sessionCookieHeader(signInResponse);
     const session = await request(app!.getHttpServer())
       .get('/api/v1/auth/get-session')
@@ -1147,8 +1171,22 @@ describe('Tenant-bound Better Auth OTP', () => {
     expect(sentOtpEmails).toHaveLength(sentCount);
 
     await requestOtp(platformAdminEmail);
-    const platformOtp = await readOtp(platformAdminEmail);
-    const platformSignIn = await signIn(platformAdminEmail, platformOtp);
+    expect(sentOtpEmails).toHaveLength(sentCount);
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/sign-in/email-otp')
+      .set('Origin', 'http://localhost:3000')
+      .send({ email: platformAdminEmail, otp: '123456' })
+      .expect(401);
+    await request(app!.getHttpServer())
+      .post('/api/v1/auth/sign-in/email')
+      .set('Origin', 'http://localhost:3000')
+      .send({ email: platformAdminEmail, password: 'wrong-password' })
+      .expect(401);
+    const platformSignIn = await request(app!.getHttpServer())
+      .post('/api/v1/auth/sign-in/email')
+      .set('Origin', 'http://localhost:3000')
+      .send({ email: platformAdminEmail, password: platformPassword })
+      .expect(200);
     const platformCookie = sessionCookieHeader(platformSignIn);
     const session = await request(app!.getHttpServer())
       .get('/api/v1/auth/get-session')
@@ -1177,6 +1215,7 @@ describe('Tenant-bound Better Auth OTP', () => {
         companyName: 'Platform Test Company',
         adminName: 'Platform Invite User',
         adminEmail: platformInviteEmail,
+        adminMobile: '+91 98765 43211',
       })
       .expect(201);
     const companyId = created.body.id as string;
@@ -1284,10 +1323,10 @@ describe('Tenant-bound Better Auth OTP', () => {
     const otpCountBeforeStaleLink = sentOtpEmails.length;
     await requestOtp(platformInviteEmail, tenantSlug, initialToken);
     expect(sentOtpEmails).toHaveLength(otpCountBeforeStaleLink);
-    await requestOtp(platformInviteEmail, tenantSlug, replacementToken);
+    await requestOtp('919876543211', tenantSlug, replacementToken);
     const invitedOtp = await readOtp(platformInviteEmail);
     const invitedSignIn = await signIn(
-      platformInviteEmail,
+      '+91 98765 43211',
       invitedOtp,
       tenantSlug,
       replacementToken,
@@ -1462,9 +1501,12 @@ describe('Tenant-bound Better Auth OTP', () => {
       .expect(200);
     await managed(companyId).expect(401);
 
-    await requestOtp(platformAdminEmail);
     const fresh = sessionCookieHeader(
-      await signIn(platformAdminEmail, await readOtp(platformAdminEmail)),
+      await request(app!.getHttpServer())
+        .post('/api/v1/auth/sign-in/email')
+        .set('Origin', 'http://localhost:3000')
+        .send({ email: platformAdminEmail, password: platformPassword })
+        .expect(200),
     );
     const freshSession = await request(app!.getHttpServer())
       .get('/api/v1/auth/get-session')

@@ -169,18 +169,18 @@ Never use `prisma db push` or `prisma migrate reset` for this project.
 Better Auth `1.7.30` and its matching Prisma adapter are installed. The
 authentication module uses the separate `humora_auth_runtime` database role
 and sends email OTPs and invitation links through the configured SMTP service.
-Password authentication and implicit user sign-up are disabled. The public auth
-handler exposes OTP request, OTP sign-in, session lookup, sign-out, and the two
+Platform Super Admin signs in with an email and password. Company users use an
+email or registered mobile number and OTP. Implicit user sign-up is disabled. The
+public auth handler exposes password sign-in, OTP request, OTP sign-in, session lookup, sign-out, and the two
 tenant-selection routes; other Better Auth plugin endpoints return 404.
 
-Company-member sign-in needs only an email address. If it has one active
+Company-member sign-in accepts an email address or registered mobile number. Mobile numbers are resolved to the account email for OTP delivery; the fixed demo code can be used without SMTP. If it has one active
 company membership, the session is bound to it automatically. If it has
 multiple, a verified email OTP creates a restricted tenant-selection session;
 the user sees only their own active companies and must choose one before any
 tenant API is accessible. Tenant selection is enforced by restricted
 security-definer functions, and pending selection sessions are rejected by
-tenant and platform authorization guards. After OTP verification the backend
-infers whether the account is a tenant member or Platform Super Admin.
+tenant and platform authorization guards. OTP verification creates company sessions only. Password verification creates Platform Super Admin sessions only.
 Platform principals cannot have tenant memberships, and the two session scopes
 remain isolated.
 
@@ -204,7 +204,7 @@ documented endpoints listed above.
 
 ## Tenant administration
 
-There is no platform tenant. Set `SUPER_ADMIN_EMAIL` in `.env`, run
+There is no platform tenant. Set `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` in `.env`, run
 `pnpm db:bootstrap`, apply migrations, then seed the single Platform Super
 Admin:
 
@@ -212,10 +212,9 @@ Admin:
 pnpm db:seed:super-admin
 ```
 
-The seed command is idempotent and uses `MIGRATION_DATABASE_URL`. It refuses
+The seed command uses `MIGRATION_DATABASE_URL` and sets or rotates the administrator password, storing only its hash and revoking existing administrator sessions. It refuses
 to transfer platform privileges if an administrator already exists for a
-different email. Sign in at `/login` using the seeded administrator email and
-its one-time email code. Company
+different email. At `/login`, select Super Admin and sign in using the seeded email and password. Company
 creation provisions the tenant, four default roles, an HQ branch, and an
 initial Tenant Admin invitation in one database transaction. The internal
 `pnpm tenant:provision` script remains available for recovery/testing only.
@@ -259,7 +258,7 @@ runtime roles retain their tenant-scoped policies.
 
 From the backend directory, create a separate ignored `.env.render` containing
 `NODE_ENV=production`, `MIGRATION_DATABASE_URL` (Render's external database URL)
-and `SUPER_ADMIN_EMAIL`. Use the same database administrator for later migrations.
+and `SUPER_ADMIN_EMAIL`. Provide `SUPER_ADMIN_PASSWORD` when seeding the administrator. Use the same database administrator for later migrations.
 Do not reuse a development encryption key or runtime database credentials for a
 fresh production database.
 

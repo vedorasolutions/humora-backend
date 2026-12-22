@@ -13,7 +13,10 @@ export class DatabaseService extends PrismaClient implements OnModuleDestroy {
     const pool = new Pool({
       connectionString: config.get('DATABASE_URL', { infer: true }),
       max: 5,
-      connectionTimeoutMillis: 1_000,
+      connectionTimeoutMillis:
+        config.get('NODE_ENV', { infer: true }) === 'production'
+          ? 8_000
+          : 1_000,
       idleTimeoutMillis: 30_000,
       allowExitOnIdle: true,
     });

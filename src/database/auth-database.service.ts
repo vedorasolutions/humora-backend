@@ -16,7 +16,10 @@ export class AuthDatabaseService
     const pool = new Pool({
       connectionString: config.get('AUTH_DATABASE_URL', { infer: true }),
       max: 5,
-      connectionTimeoutMillis: 1_000,
+      connectionTimeoutMillis:
+        config.get('NODE_ENV', { infer: true }) === 'production'
+          ? 8_000
+          : 1_000,
       idleTimeoutMillis: 30_000,
       allowExitOnIdle: true,
       application_name: 'humora-auth-runtime',

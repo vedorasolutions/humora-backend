@@ -10,10 +10,13 @@ import type { EnvironmentVariables } from '../config/environment.validation.js';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
-  private readonly client: Redis;
+  readonly enabled: boolean;
+  private readonly client?: Redis;
   private readonly logger = new Logger(RedisService.name);
 
   constructor(config: ConfigService<EnvironmentVariables, true>) {
+    this.enabled = config.get('REDIS_ENABLED', { infer: true });
+    if (!this.enabled) return;
     this.client = new Redis(config.get('REDIS_URL', { infer: true }), {
       lazyConnect: true,
       connectTimeout: 1_000,
@@ -25,6 +28,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    if (!this.client) return;
     try {
       await this.client.connect();
     } catch (error) {
@@ -38,6 +42,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async ping(): Promise<void> {
+    if (!this.client) throw new Error('Redis is disabled');
     const result = await this.client.ping();
     if (result !== 'PONG') {
       throw new Error('Redis returned an unexpected health-check response');
@@ -45,6 +50,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.client) return;
     if (this.client.status === 'ready') {
       await this.client.quit();
       return;

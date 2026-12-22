@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { hashPassword } from 'better-auth/crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -61,7 +62,10 @@ export class PlatformAdminService {
   ) {}
 
   private get approveImmediately(): boolean {
-    return this.config.get('NODE_ENV', { infer: true }) === 'development';
+    return (
+      this.config.get('NODE_ENV', { infer: true }) === 'development' ||
+      this.config.get('ENABLE_FIXED_OTP', { infer: true })
+    );
   }
 
   private async approveInvitation(
@@ -146,11 +150,45 @@ export class PlatformAdminService {
   ) {
     const companyName = input.companyName.trim();
     const adminEmail = input.adminEmail.trim().toLowerCase();
-    const admin = await findOrCreateUser(
-      this.database,
-      adminEmail,
-      input.adminName,
-    );
+    const onboarding =
+      input.password !== undefined ||
+      input.plan !== undefined ||
+      input.verificationChannel !== undefined ||
+      input.otp !== undefined;
+    if (
+      onboarding &&
+      (!input.password ||
+        input.otp !== '123456' ||
+        !input.verificationChannel ||
+        input.plan !== 'FREE' ||
+        !input.adminMobile ||
+        !input.companyType ||
+        !input.industryType ||
+        !input.incorporationDate ||
+        !input.website ||
+        !input.companyEmail ||
+        !input.companyMobile ||
+        !input.addressLine1 ||
+        !input.country ||
+        !input.state ||
+        !input.city ||
+        !input.pincode ||
+        !input.gstin ||
+        !input.pan ||
+        !input.pin ||
+        !input.tan)
+    ) {
+      throw new BadRequestException(
+        'Complete all required registration details and verify the username.',
+      );
+    }
+    const passwordHash = input.password
+      ? await hashPassword(input.password)
+      : null;
+    const approveImmediately = this.approveImmediately || onboarding;
+    const existingAdmin = onboarding
+      ? null
+      : await findOrCreateUser(this.database, adminEmail, input.adminName);
     const tenantId = randomUUID();
     const slug = `${this.slugBase(companyName)}-${tenantId.slice(0, 8)}`;
     const membershipId = `membership_${randomUUID()}`;
@@ -162,6 +200,17 @@ export class PlatformAdminService {
     let rows: CompanyStatusRow[];
     try {
       rows = await this.database.$transaction(async (transaction) => {
+        const admin =
+          existingAdmin ??
+          (await transaction.user.create({
+            data: {
+              email: adminEmail,
+              name: input.adminName,
+              emailVerified: input.verificationChannel === 'email',
+            },
+            select: { id: true },
+          }));
+
         const created = await transaction.$queryRaw<CompanyStatusRow[]>`
         SELECT * FROM humora_app.platform_create_company(
           ${principal.userId},
@@ -178,7 +227,63 @@ export class PlatformAdminService {
           ${auditId}::uuid
         )
         `;
-        if (this.approveImmediately && created.length) {
+        if (created.length && input.adminMobile) {
+          await this.registerAdminMobile(
+            transaction,
+            admin.id,
+            input.adminMobile,
+          );
+        }
+        if (onboarding && created.length && passwordHash) {
+          const registration = {
+            companyType: input.companyType,
+            industryType: input.industryType,
+            registrationNumber: input.registrationNumber,
+            incorporationDate: input.incorporationDate,
+            addressLine1: input.addressLine1,
+            addressLine2: input.addressLine2,
+            addressLine3: input.addressLine3,
+            country: input.country,
+            state: input.state,
+            city: input.city,
+            pincode: input.pincode,
+            gstin: input.gstin,
+            pan: input.pan,
+            msme: input.msme,
+            pin: input.pin,
+            tan: input.tan,
+            verificationChannel: input.verificationChannel,
+            plan: input.plan,
+            ownerEmail: adminEmail,
+            ownerName: input.adminName,
+            ownerMobile: input.adminMobile,
+          };
+          const address = [
+            input.addressLine1,
+            input.addressLine2,
+            input.addressLine3,
+          ]
+            .filter(Boolean)
+            .join(', ');
+          if (address.length > 500)
+            throw new BadRequestException('Company address is too long.');
+          await transaction.$executeRaw`
+            SELECT humora_app.platform_save_company_registration(
+              ${tenantId}::uuid, ${JSON.stringify(registration)}::jsonb,
+              ${input.companyEmail}, ${input.companyMobile}, ${input.website}, ${address}
+            )
+          `;
+          await transaction.account.create({
+            data: {
+              id: randomUUID(),
+              accountId: admin.id,
+              providerId: 'credential',
+              userId: admin.id,
+              password: passwordHash,
+            },
+          });
+        }
+        if (approveImmediately && created.length) {
           await this.approveInvitation(transaction, tokenHash, adminEmail);
         }
         return created;
@@ -192,7 +297,7 @@ export class PlatformAdminService {
     }
 
     let invitationSent = false;
-    if (!this.approveImmediately) {
+    if (!approveImmediately) {
       try {
         await this.mail.sendInvitation(adminEmail, slug, rawToken);
         invitationSent = true;
@@ -203,8 +308,8 @@ export class PlatformAdminService {
     return {
       ...company,
       adminEmail,
-      invitationExpiresAt: this.approveImmediately ? null : expiresAt,
-      adminApproved: this.approveImmediately,
+      invitationExpiresAt: approveImmediately ? null : expiresAt,
+      adminApproved: approveImmediately,
       invitationSent,
     };
   }
@@ -262,6 +367,13 @@ export class PlatformAdminService {
           ${randomUUID()}::uuid
         )
         `;
+        if (created.length && input.adminMobile) {
+          await this.registerAdminMobile(
+            transaction,
+            admin.id,
+            input.adminMobile,
+          );
+        }
         if (this.approveImmediately && created.length) {
           await this.approveInvitation(transaction, tokenHash, adminEmail);
         }
@@ -352,7 +464,31 @@ export class PlatformAdminService {
     return normalized || 'company';
   }
 
+  private async registerAdminMobile(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    mobile: string,
+  ) {
+    const loginMobile = mobile.replace(/[^0-9]/g, '');
+    const result = await transaction.user.updateMany({
+      where: { id: userId, OR: [{ loginMobile: null }, { loginMobile }] },
+      data: { loginMobile },
+    });
+    if (!result.count)
+      throw new ConflictException(
+        'This administrator already has a different registered mobile number.',
+      );
+  }
+
   private translateDatabaseError(error: unknown): never {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      throw new ConflictException(
+        'The email or mobile number is already registered.',
+      );
+    }
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2010' &&

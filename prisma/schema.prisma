@@ -68,6 +68,7 @@ model User {
   id                     String                   @id @default(cuid()) @db.Text
   name                   String                   @db.Text
   email                  String                   @unique @db.Citext
+  loginMobile            String?                  @unique @map("login_mobile") @db.Text
   emailVerified          Boolean                  @default(false) @map("email_verified")
   image                  String?                  @db.Text
   createdAt              DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -195,6 +196,7 @@ model Tenant {
 }
 
 model TenantProfile {
+  registrationDetails Json? @map("registration_details")
   contactEmail  String?  @map("contact_email") @db.VarChar(320)
   contactNumber String?  @map("contact_number") @db.VarChar(32)
   address       String?  @db.VarChar(500)

@@ -10,6 +10,7 @@ import express, {
 const allowedAuthRoutes = new Set([
   'POST /api/v1/auth/email-otp/send-verification-otp',
   'POST /api/v1/auth/sign-in/email-otp',
+  'POST /api/v1/auth/sign-in/email',
   'GET /api/v1/auth/get-session',
   'POST /api/v1/auth/sign-out',
 ]);

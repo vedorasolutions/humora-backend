@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { Pool } from 'pg';
+import { hashPassword } from 'better-auth/crypto';
 
 const backendDirectory = fileURLToPath(new URL('../', import.meta.url));
 
@@ -41,10 +42,39 @@ if (
   );
 }
 
+const password =
+  process.env.SUPER_ADMIN_PASSWORD || rootEnv.SUPER_ADMIN_PASSWORD;
+if (!password || password.length < 8 || password.length > 128) {
+  throw new Error(
+    'Set SUPER_ADMIN_PASSWORD to a password of 8–128 characters.',
+  );
+}
+const passwordHash = await hashPassword(password);
+
+async function seedCredential(client, userId) {
+  const credential = await client.query(
+    `INSERT INTO public.accounts (id, account_id, provider_id, user_id, password, created_at, updated_at)
+     VALUES ($1, $2, 'credential', $2, $3, statement_timestamp(), statement_timestamp())
+     ON CONFLICT (provider_id, account_id) DO UPDATE
+       SET password = EXCLUDED.password, updated_at = statement_timestamp()
+     WHERE public.accounts.user_id = EXCLUDED.user_id`,
+    [randomUUID(), userId, passwordHash],
+  );
+  if (credential.rowCount !== 1)
+    throw new Error('Unable to seed administrator credential safely.');
+  await client.query(
+    'UPDATE public.users SET email_verified = true WHERE id = $1',
+    [userId],
+  );
+  await client.query('DELETE FROM public.sessions WHERE user_id = $1', [
+    userId,
+  ]);
+}
+
 const pool = new Pool({
   connectionString: migrationUrl,
   max: 1,
-  connectionTimeoutMillis: 5_000,
+  connectionTimeoutMillis: 12_000,
   application_name: 'humora-seed-super-admin',
 });
 
@@ -88,9 +118,10 @@ async function seedSuperAdmin() {
           'The seeded administrator is missing its platform role; refusing to restore privileges automatically.',
         );
       }
+      await seedCredential(client, matching.user_id);
       await client.query('COMMIT');
       console.log(
-        `Platform Super Admin already seeded for ${superAdminEmail} (status: ${matching.status}).`,
+        `Platform Super Admin password seeded for ${superAdminEmail} (status: ${matching.status}).`,
       );
       return;
     }
@@ -151,6 +182,7 @@ async function seedSuperAdmin() {
       [randomUUID(), userId, superAdminEmail],
     );
 
+    await seedCredential(client, userId);
     await client.query('COMMIT');
     console.log(`Platform Super Admin seeded for ${superAdminEmail}.`);
   } catch (error) {

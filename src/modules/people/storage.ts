@@ -1,3 +1,4 @@
+import { getStore } from '@netlify/blobs';
 import { Injectable, StreamableFile, NotFoundException } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { mkdir, writeFile, unlink, readFile } from 'node:fs/promises';
@@ -72,6 +73,9 @@ function path(tenant: string, id: string) {
 @Injectable()
 export class Storage {
   constructor(private db: DatabaseService) {}
+  private blobStore() {
+    return getStore({ name: 'humora-private', consistency: 'strong' });
+  }
   async save<T>(
     tenant: string,
     file: Upload,
@@ -86,8 +90,20 @@ export class Storage {
     const meta = validateFile(file, photo),
       id = randomUUID(),
       target = path(tenant, id);
-    await mkdir(resolve(target, '..'), { recursive: true, mode: 0o700 });
-    await writeFile(target, file.buffer, { flag: 'wx', mode: 0o600 });
+    const store =
+      process.env.PRIVATE_STORAGE_DRIVER === 'netlify'
+        ? this.blobStore()
+        : undefined;
+    const key = `${uuid(tenant)}/${uuid(id)}`;
+    if (store) {
+      const result = await store.set(key, Uint8Array.from(file.buffer).buffer, {
+        onlyIfNew: true,
+      });
+      if (!result.modified) throw new Error('File already exists.');
+    } else {
+      await mkdir(resolve(target, '..'), { recursive: true, mode: 0o700 });
+      await writeFile(target, file.buffer, { flag: 'wx', mode: 0o600 });
+    }
     try {
       return await commit({ ...meta, id });
     } catch (error) {
@@ -110,11 +126,21 @@ export class Storage {
               ]).then((counts) => counts.reduce((a, b) => a + b, 0)),
         )
         .catch(() => 1);
-      if (!referenced) await unlink(target);
+      if (!referenced) {
+        if (store) await store.delete(key);
+        else await unlink(target);
+      }
       throw error;
     }
   }
   async read(tenant: string, id: string) {
+    if (process.env.PRIVATE_STORAGE_DRIVER === 'netlify') {
+      const bytes = await this.blobStore().get(`${uuid(tenant)}/${uuid(id)}`, {
+        type: 'arrayBuffer',
+      });
+      if (!bytes) throw new NotFoundException('File unavailable.');
+      return Buffer.from(bytes);
+    }
     return readFile(path(tenant, id)).catch(() => {
       throw new NotFoundException('File unavailable.');
     });

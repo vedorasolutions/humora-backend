@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { prismaAdapter } from '@better-auth/prisma-adapter';
-import { APIError } from 'better-auth/api';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { betterAuth } from 'better-auth/minimal';
 import { emailOTP, type EmailOTPOptions } from 'better-auth/plugins';
 import type { Auth, BetterAuthOptions } from 'better-auth';
@@ -105,6 +105,7 @@ async function mayRequestOtp(
       ${tokenHash}
     )
     WHERE user_id = ${user.id}
+      AND NOT EXISTS (SELECT 1 FROM humora_app.resolve_platform_login_context(${email}::citext))
   `;
   return rows.length > 0;
 }
@@ -120,21 +121,17 @@ async function mayRequestOtpByEmail(
   if (!user) {
     return false;
   }
-  const [platformPrincipals, tenantMemberships, activeMemberships] =
-    await Promise.all([
-      database.$queryRaw<PlatformPrincipal[]>`
+  const [platformPrincipals, activeMemberships] = await Promise.all([
+    database.$queryRaw<PlatformPrincipal[]>`
         SELECT user_id, auth_version
         FROM humora_app.resolve_platform_login_context(${email}::citext)
       `,
-      database.$queryRaw<{ has_membership: boolean }[]>`
-        SELECT humora_app.has_tenant_membership(${user.id}) AS has_membership
-      `,
-      database.$queryRaw<{ eligible: boolean }[]>`
+    database.$queryRaw<{ eligible: boolean }[]>`
         SELECT humora_app.has_active_tenant_membership(${user.id}) AS eligible
       `,
-    ]);
+  ]);
   if (platformPrincipals.length > 0) {
-    return tenantMemberships[0]?.has_membership === false;
+    return false;
   }
   return activeMemberships[0]?.eligible === true;
 }
@@ -233,8 +230,101 @@ export function createBetterAuth(
         absoluteExpiresAt: { type: 'date', required: true, input: false },
       },
     },
-    emailAndPassword: { enabled: false },
+    emailAndPassword: { enabled: true, disableSignUp: true },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === '/email-otp/send-verification-otp') {
+          const email = bodyString(ctx, 'email');
+          const slug = tenantSlugFromRequest(ctx);
+          const invitation = invitationTokenFromRequest(ctx);
+          if (
+            bodyString(ctx, 'type') !== 'sign-in' ||
+            !email ||
+            (ctx.request?.headers.has('x-humora-tenant') && !slug) ||
+            (invitation && !slug) ||
+            ctx.request?.headers.has('x-humora-auth-scope') ||
+            !(await (slug
+              ? mayRequestOtp(database, email, slug, invitation)
+              : mayRequestOtpByEmail(database, email)))
+          )
+            return ctx.json({ success: true });
+        }
+        if (ctx.path === '/sign-in/email-otp') {
+          const email = bodyString(ctx, 'email');
+          const slug = bodyString(ctx, 'tenantSlug');
+          const invitation = bodyString(ctx, 'invitationToken');
+          if (
+            !email ||
+            (slug && !isTenantSlug(slug)) ||
+            (invitation && !slug) ||
+            !(await (slug
+              ? mayRequestOtp(database, email, slug, invitation)
+              : mayRequestOtpByEmail(database, email)))
+          ) {
+            throw APIError.from('UNAUTHORIZED', {
+              code: 'UNAUTHORIZED',
+              message: 'Invalid sign-in details.',
+            });
+          }
+        }
+      }),
+    },
     plugins: [
+      {
+        id: 'company-mobile-login',
+        async onRequest(request) {
+          const path = new URL(request.url).pathname;
+          const requesting =
+            path === '/api/v1/auth/email-otp/send-verification-otp';
+          if (
+            request.method !== 'POST' ||
+            (!requesting &&
+              path !== '/api/v1/auth/sign-in/email-otp' &&
+              path !== '/api/v1/auth/sign-in/email')
+          )
+            return;
+          const body: unknown = await request
+            .clone()
+            .json()
+            .catch(() => null);
+          if (
+            !isRecord(body) ||
+            typeof body.email !== 'string' ||
+            body.email.includes('@')
+          )
+            return;
+          const identifier = body.email.trim();
+          const digits = identifier.replace(/[^0-9]/g, '');
+          const tenantSlug = requesting
+            ? request.headers.get('x-humora-tenant')
+            : body.tenantSlug;
+          const rows =
+            /^\+?[0-9 ()-]{7,22}$/.test(identifier) && digits.length >= 7
+              ? await database.$queryRaw<{ email: string | null }[]>`
+                SELECT humora_app.resolve_company_login_email(${digits}, ${typeof tenantSlug === 'string' ? tenantSlug : null}) AS email
+              `
+              : [];
+          const email = rows[0]?.email;
+          if (!email)
+            return {
+              response: Response.json(
+                requesting
+                  ? { success: true }
+                  : { message: 'Invalid sign-in details.' },
+                { status: requesting ? 200 : 401 },
+              ),
+            };
+          const headers = new Headers(request.headers);
+          headers.delete('content-length');
+          return {
+            request: new Request(request.url, {
+              method: request.method,
+              headers,
+              body: JSON.stringify({ ...body, email }),
+            }),
+          };
+        },
+      },
       emailOTP({
         disableSignUp: true,
         allowedAttempts: 3,
@@ -248,30 +338,8 @@ export function createBetterAuth(
           type === 'sign-in' && configuration.fixedDevelopmentOtp
             ? '123456'
             : undefined,
-        sendVerificationOTP: async ({ email, otp, type }, context) => {
-          if (type !== 'sign-in') {
-            return;
-          }
-          const tenantSlug = tenantSlugFromRequest(context);
-          const hasTenantHeader =
-            context?.request?.headers.has('x-humora-tenant') ?? false;
-          const hasAuthScopeHeader =
-            context?.request?.headers.has('x-humora-auth-scope') ?? false;
-          const invitationToken = invitationTokenFromRequest(context);
-          if (hasAuthScopeHeader) {
-            return;
-          }
-
-          if (
-            (hasTenantHeader && !tenantSlug) ||
-            (invitationToken && !tenantSlug) ||
-            !(await (tenantSlug
-              ? mayRequestOtp(database, email, tenantSlug, invitationToken)
-              : mayRequestOtpByEmail(database, email)))
-          ) {
-            return;
-          }
-          if (!configuration.fixedDevelopmentOtp) {
+        sendVerificationOTP: async ({ email, otp, type }) => {
+          if (type === 'sign-in' && !configuration.fixedDevelopmentOtp) {
             await configuration.sendVerificationOTP(email, otp);
           }
         },
@@ -315,6 +383,7 @@ export function createBetterAuth(
               session.userId,
               user.email,
             );
+            const passwordSignIn = context?.path === '/sign-in/email';
             if (platformPrincipal) {
               const tenantMembership = await database.$queryRaw<
                 { has_membership: boolean }[]
@@ -324,6 +393,9 @@ export function createBetterAuth(
                 ) AS has_membership
               `;
               if (
+                !passwordSignIn ||
+                context?.request?.headers.get('x-humora-auth-scope') ===
+                  'company' ||
                 hasTenantSlug ||
                 invitationToken ||
                 tenantMembership[0]?.has_membership !== false
@@ -343,6 +415,19 @@ export function createBetterAuth(
                   expiresAt,
                 },
               };
+            }
+
+            if (
+              (passwordSignIn &&
+                context?.request?.headers.get('x-humora-auth-scope') !==
+                  'company') ||
+              (!passwordSignIn && context?.path !== '/sign-in/email-otp') ||
+              (passwordSignIn && invitationToken)
+            ) {
+              throw APIError.from('UNAUTHORIZED', {
+                code: 'UNAUTHORIZED',
+                message: 'Invalid sign-in details.',
+              });
             }
 
             if (

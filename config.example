@@ -25,3 +25,7 @@ PRIVATE_STORAGE_DIR=.private
 NEXT_PUBLIC_API_URL=http://localhost:4000/api/v1
 # db:bootstrap appends DATABASE_URL, AUTH_DATABASE_URL, BETTER_AUTH_SECRET,
 # TEST_BETTER_AUTH_SECRET and EMPLOYEE_ENCRYPTION_KEY. Back up these values.
+
+# Razorpay test or live API keys (server only). Enable automatic capture in Razorpay.
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=

@@ -161,6 +161,29 @@ export class DocumentsService {
     private access: Access,
     private storage: Storage,
   ) {}
+  pendingReviews(p: Actor) {
+    return this.access.run(p, 'documents.read', false, async (tx, s) => {
+      if (!s.has('documents.verify')) return [];
+      const rows = await tx.document.findMany({
+        where: {
+          ...visible(s),
+          archived: false,
+          versions: { some: { status: 'Pending' } },
+        },
+        include,
+      });
+      return rows
+        .filter((row) => canVerify(s, row))
+        .map((row) => ({
+          id: row.id,
+          domain: 'Documents',
+          title: row.versions[0].filename,
+          href:
+            '/app/documents' +
+            (row.employeeId ? '?employeeId=' + row.employeeId : ''),
+        }));
+    });
+  }
   list(p: Actor, employeeId?: string) {
     return this.access.run(p, 'documents.read', false, async (tx, s) => {
       if (employeeId) await s.person(tx, employeeId);

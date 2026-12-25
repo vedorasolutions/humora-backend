@@ -2,6 +2,9 @@ import { Transform } from 'class-transformer';
 import {
   IsEmail,
   IsIn,
+  IsInt,
+  Min,
+  Max,
   IsOptional,
   IsString,
   IsUrl,
@@ -148,8 +151,30 @@ export class CreateCompanyDto {
   password?: string;
 
   @IsOptional()
-  @IsIn(['FREE'])
-  plan?: 'FREE';
+  @IsIn(['FREE', 'STANDARD', 'PREMIUM'])
+  plan?: 'FREE' | 'STANDARD' | 'PREMIUM';
+
+  @IsOptional()
+  @IsIn(['MONTHLY', 'ANNUAL'])
+  billingCycle?: 'MONTHLY' | 'ANNUAL';
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  employeeCount?: number;
+
+  @IsOptional()
+  @Matches(/^order_[a-zA-Z0-9]+$/)
+  razorpayOrderId?: string;
+
+  @IsOptional()
+  @Matches(/^pay_[a-zA-Z0-9]+$/)
+  razorpayPaymentId?: string;
+
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  razorpaySignature?: string;
 }
 
 export class InviteTenantAdminDto {

@@ -203,5 +203,6 @@ export class PayrollReviewController {
   imports: [AuthModule, TenantAdminModule, FormulaModule, AttendanceModule],
   controllers: [PayrollController, PayrollReviewController],
   providers: [Access, PayrollService, PayrollReviewService],
+  exports: [PayrollReviewService],
 })
 export class PayrollModule {}

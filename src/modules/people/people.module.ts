@@ -15,6 +15,9 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import { csvCell } from './reports.js';
+import { AttendanceModule } from '../attendance/attendance.module.js';
+import { PayrollModule } from '../payroll/payroll.module.js';
+import { WorkspaceController } from './workspace.controller.js';
 import { ReportsController } from './reports.controller.js';
 import { LeaveController } from './leave.controller.js';
 import { LeaveService } from './leave.service.js';
@@ -171,8 +174,9 @@ class DocumentsController {
   }
 }
 @Module({
-  imports: [AuthModule, TenantAdminModule],
+  imports: [AuthModule, TenantAdminModule, AttendanceModule, PayrollModule],
   controllers: [
+    WorkspaceController,
     ReportsController,
     LeaveController,
     EmployeesController,

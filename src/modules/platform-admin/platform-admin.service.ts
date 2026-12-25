@@ -1,10 +1,16 @@
-import { randomUUID } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import { hashPassword } from 'better-auth/crypto';
 import {
   BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
@@ -144,12 +150,71 @@ export class PlatformAdminService {
     };
   }
 
-  async createCompany(
-    principal: PlatformAuthenticatedContext,
-    input: CreateCompanyDto,
-  ) {
-    const companyName = input.companyName.trim();
-    const adminEmail = input.adminEmail.trim().toLowerCase();
+  private paymentDetails(input: CreateCompanyDto) {
+    if (
+      !input.plan ||
+      input.plan === 'FREE' ||
+      !input.billingCycle ||
+      !input.employeeCount
+    ) {
+      throw new BadRequestException(
+        'Select a paid plan, billing cycle and employee count.',
+      );
+    }
+    const prices = {
+      STANDARD: { MONTHLY: 2000, ANNUAL: 22000 },
+      PREMIUM: { MONTHLY: 3000, ANNUAL: 30000 },
+    };
+    return {
+      amount:
+        Math.ceil(input.employeeCount / 10) *
+        prices[input.plan][input.billingCycle] *
+        100,
+      fingerprint: createHash('sha256')
+        .update(
+          JSON.stringify([
+            input.companyName.trim(),
+            input.adminEmail.trim().toLowerCase(),
+            input.plan,
+            input.billingCycle,
+            input.employeeCount,
+          ]),
+        )
+        .digest('hex'),
+    };
+  }
+
+  private razorpayCredentials() {
+    const key = process.env.RAZORPAY_KEY_ID;
+    const secret = process.env.RAZORPAY_KEY_SECRET;
+    if (!key || !secret)
+      throw new ServiceUnavailableException('Razorpay is not configured.');
+    return { key, secret };
+  }
+
+  private async razorpay<T>(path: string, body?: object): Promise<T> {
+    const { key, secret } = this.razorpayCredentials();
+    try {
+      const response = await fetch('https://api.razorpay.com/v1/' + path, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          Authorization:
+            'Basic ' + Buffer.from(key + ':' + secret).toString('base64'),
+          'Content-Type': 'application/json',
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error('Razorpay request failed');
+      return (await response.json()) as T;
+    } catch {
+      throw new ServiceUnavailableException(
+        'Unable to contact Razorpay. Please retry.',
+      );
+    }
+  }
+
+  private validateRegistration(input: CreateCompanyDto) {
     const onboarding =
       input.password !== undefined ||
       input.plan !== undefined ||
@@ -160,7 +225,7 @@ export class PlatformAdminService {
       (!input.password ||
         input.otp !== '123456' ||
         !input.verificationChannel ||
-        input.plan !== 'FREE' ||
+        !input.plan ||
         !input.adminMobile ||
         !input.companyType ||
         !input.industryType ||
@@ -182,6 +247,104 @@ export class PlatformAdminService {
         'Complete all required registration details and verify the username.',
       );
     }
+    if (
+      [input.addressLine1, input.addressLine2, input.addressLine3]
+        .filter(Boolean)
+        .join(', ').length > 500
+    ) {
+      throw new BadRequestException('Company address is too long.');
+    }
+    return onboarding;
+  }
+
+  async createPaymentOrder(
+    principal: PlatformAuthenticatedContext,
+    input: CreateCompanyDto,
+  ) {
+    this.validateRegistration(input);
+    const existing = await this.database.user.findUnique({
+      where: { email: input.adminEmail.trim().toLowerCase() },
+      select: { id: true },
+    });
+    if (existing)
+      throw new ConflictException('An account with this email already exists.');
+    const { amount, fingerprint } = this.paymentDetails(input);
+    const order = await this.razorpay<{ id: string }>('orders', {
+      amount,
+      currency: 'INR',
+      receipt: randomUUID(),
+      notes: { actor: principal.userId, fingerprint },
+    });
+    return {
+      orderId: order.id,
+      amount,
+      currency: 'INR',
+      key: this.razorpayCredentials().key,
+    };
+  }
+
+  private async verifyPayment(
+    principal: PlatformAuthenticatedContext,
+    input: CreateCompanyDto,
+  ) {
+    const { amount, fingerprint } = this.paymentDetails(input);
+    const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = input;
+    if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+      throw new BadRequestException('Payment verification is required.');
+    }
+    const order = await this.razorpay<{
+      id: string;
+      amount: number;
+      currency: string;
+      notes: { actor: string; fingerprint: string };
+    }>('orders/' + razorpayOrderId);
+    const expected = createHmac('sha256', this.razorpayCredentials().secret)
+      .update(order.id + '|' + razorpayPaymentId)
+      .digest();
+    const signature = Buffer.from(razorpaySignature, 'hex');
+    if (
+      signature.length !== expected.length ||
+      !timingSafeEqual(signature, expected) ||
+      order.notes?.actor !== principal.userId ||
+      order.notes?.fingerprint !== fingerprint ||
+      order.amount !== amount ||
+      order.currency !== 'INR'
+    ) {
+      throw new BadRequestException('Payment verification failed.');
+    }
+    const payment = await this.razorpay<{
+      id: string;
+      order_id: string;
+      amount: number;
+      currency: string;
+      status: string;
+      amount_refunded: number;
+    }>('payments/' + razorpayPaymentId);
+    if (
+      payment.order_id !== order.id ||
+      payment.amount !== amount ||
+      payment.currency !== 'INR' ||
+      payment.status !== 'captured' ||
+      payment.amount_refunded !== 0
+    ) {
+      throw new BadRequestException(
+        'Payment has not been captured. Please retry verification.',
+      );
+    }
+    return { orderId: order.id, paymentId: payment.id, amount };
+  }
+
+  async createCompany(
+    principal: PlatformAuthenticatedContext,
+    input: CreateCompanyDto,
+  ) {
+    const companyName = input.companyName.trim();
+    const adminEmail = input.adminEmail.trim().toLowerCase();
+    const onboarding = this.validateRegistration(input);
+    const payment =
+      input.plan && input.plan !== 'FREE'
+        ? await this.verifyPayment(principal, input)
+        : null;
     const passwordHash = input.password
       ? await hashPassword(input.password)
       : null;
@@ -227,6 +390,12 @@ export class PlatformAdminService {
           ${auditId}::uuid
         )
         `;
+        if (payment && created.length) {
+          await transaction.$executeRaw`
+            INSERT INTO public.company_payments (order_id, payment_id, tenant_id, amount, plan, billing_cycle, employee_count)
+            VALUES (${payment.orderId}, ${payment.paymentId}, ${tenantId}::uuid, ${payment.amount}, ${input.plan}, ${input.billingCycle}, ${input.employeeCount})
+          `;
+        }
         if (created.length && input.adminMobile) {
           await this.registerAdminMobile(
             transaction,
@@ -254,6 +423,8 @@ export class PlatformAdminService {
             tan: input.tan,
             verificationChannel: input.verificationChannel,
             plan: input.plan,
+            billingCycle: input.billingCycle,
+            employeeCount: input.employeeCount,
             ownerEmail: adminEmail,
             ownerName: input.adminName,
             ownerMobile: input.adminMobile,

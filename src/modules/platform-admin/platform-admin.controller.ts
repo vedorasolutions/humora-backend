@@ -56,6 +56,15 @@ export class PlatformAdminController {
     return this.service.dashboard();
   }
 
+  @Post('payment-order')
+  @RequireSystemPermission('system.tenants.create')
+  createPaymentOrder(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: CreateCompanyDto,
+  ) {
+    return this.service.createPaymentOrder(getPrincipal(request), input);
+  }
+
   @Post()
   @RequireSystemPermission('system.tenants.create')
   @ApiOperation({ summary: 'Create a company and invite its Tenant Admin' })

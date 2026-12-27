@@ -30,6 +30,7 @@ import {
   UpdateMembershipStatusDto,
   UpdateRolePermissionsDto,
 } from './tenant-admin.dto.js';
+import { ReferenceFormDto } from '../organization/reference-form.js';
 import { TenantAdminService } from './tenant-admin.service.js';
 
 function getPrincipal(
@@ -168,6 +169,20 @@ export class TenantAdminController {
   @RequireTenantPermission('tenant.branches.manage')
   manageBranches(@Req() request: AuthenticatedRequest) {
     return this.service.listManagedBranches(getPrincipal(request));
+  }
+
+  @Get('branches/form-settings')
+  @RequireTenantPermission('tenant.branches.manage')
+  branchForm(@Req() request: AuthenticatedRequest) {
+    return this.service.branchForm(getPrincipal(request));
+  }
+  @Put('branches/form-settings')
+  @RequireTenantPermission('tenant.branches.manage')
+  configureBranchForm(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: ReferenceFormDto,
+  ) {
+    return this.service.configureBranchForm(getPrincipal(request), input);
   }
 
   @Put('branches/:id')

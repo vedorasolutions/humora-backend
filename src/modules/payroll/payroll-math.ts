@@ -41,3 +41,18 @@ export function serviceDays(
   );
   return { service, payable, loss: service.minus(payable) };
 }
+
+// Hourly contracts pay verified worked minutes plus approved paid leave,
+// capped at normal scheduled hours; overtime remains a separate ledger line.
+export function hourlyPayableUnits(days: PayDay[]) {
+  return days
+    .filter((day) => day.result.scheduledWorking)
+    .reduce((total, day) => {
+      const standard = new Decimal(day.result.standardMinutes);
+      const worked = new Decimal(day.result.netWorkedMinutes ?? '0');
+      const paidLeave = standard.times(day.result.paidLeaveFraction);
+      return total.plus(
+        Decimal.max(0, Decimal.min(standard, worked.plus(paidLeave))).div(60),
+      );
+    }, new Decimal(0));
+}

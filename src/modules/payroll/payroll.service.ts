@@ -26,7 +26,16 @@ import {
   assertPayrollOpen,
   invalidatePayrollReviews,
 } from './payroll-review-state.js';
-import { serviceDays, type PayDay } from './payroll-math.js';
+import {
+  serviceDays,
+  hourlyPayableUnits,
+  type PayDay,
+} from './payroll-math.js';
+import type {
+  PayrollSetup,
+  StructureSetup,
+} from '../salary/salary-setup-profile.js';
+import { unseal } from '../people/employee.dto.js';
 type Body = Record<string, unknown>;
 const json = (v: unknown): Prisma.InputJsonValue =>
   JSON.parse(JSON.stringify(v));
@@ -362,13 +371,115 @@ export class PayrollService {
     );
     const rates = adjustments.filter((x) => x.kind === 'OT_RATE');
     check(rates.length <= 1, 'Multiple approved overtime rates');
-    const rules = await tx.payrollStatRule.findMany({
+    const profiles = [...groups.keys()].flatMap((assignment) => {
+      const result = assignment.result as unknown as {
+        payrollSetup?: PayrollSetup;
+      };
+      return result.payrollSetup ? [result.payrollSetup] : [];
+    });
+    const payrollSetup = profiles.at(-1);
+    if (payrollSetup) {
+      check(
+        profiles.every(
+          (profile) =>
+            profile.paymentMode === payrollSetup.paymentMode &&
+            profile.pfApplicable === payrollSetup.pfApplicable &&
+            profile.esicApplicable === payrollSetup.esicApplicable &&
+            profile.professionalTax === payrollSetup.professionalTax &&
+            profile.tdsApplicable === payrollSetup.tdsApplicable &&
+            profile.taxRegime === payrollSetup.taxRegime,
+        ),
+        'Resolve payment or statutory setup changes within this payroll month.',
+      );
+      if (payrollSetup.paymentMode === 'Bank Transfer') {
+        const bank = e.bankId
+          ? await tx.bank.findFirst({
+              where: { tenantId, id: e.bankId, active: true },
+            })
+          : null;
+        const fields = unseal(e.secrets, tenantId + e.id);
+        check(
+          bank && fields.accountNumber && fields.accountHolder && fields.ifsc,
+          'Valid bank transfer details required before payroll.',
+        );
+      }
+      check(
+        !payrollSetup.tdsApplicable ||
+          (payrollSetup.taxRegime && payrollSetup.identifiers.pan),
+        'PAN and tax regime are required for TDS payroll.',
+      );
+      check(
+        !payrollSetup.pfApplicable || payrollSetup.identifiers.pfNumber,
+        'PF member number is required for applicable payroll.',
+      );
+      check(
+        !payrollSetup.esicApplicable || payrollSetup.identifiers.esic,
+        'ESIC number is required for applicable payroll.',
+      );
+    }
+    const applicable = [
+      {
+        enabled: payrollSetup?.pfApplicable,
+        codes: ['STAT-001', 'STAT-002', 'STAT-003', 'STAT-004'],
+        required: ['STAT-001', 'STAT-002'],
+      },
+      {
+        enabled: payrollSetup?.esicApplicable,
+        codes: ['STAT-005', 'STAT-006'],
+        required: ['STAT-005', 'STAT-006'],
+      },
+      {
+        enabled: payrollSetup?.professionalTax,
+        codes: ['STAT-007'],
+        required: ['STAT-007'],
+      },
+      {
+        enabled: payrollSetup?.tdsApplicable,
+        codes: ['STAT-009', 'STAT-010', 'STAT-011'],
+        required: ['STAT-011'],
+      },
+    ];
+    let requiredCodes = p.requiredCodes;
+    if (payrollSetup) {
+      for (const group of applicable) {
+        if (group.enabled)
+          check(
+            group.required.every((code) => p.requiredCodes.includes(code)),
+            'Payroll period is missing an applicable statutory rule: ' +
+              group.required.join(', '),
+          );
+      }
+      requiredCodes = p.requiredCodes.filter(
+        (code) =>
+          !applicable.some(
+            (group) => group.enabled === false && group.codes.includes(code),
+          ),
+      );
+    }
+    const allRules = await tx.payrollStatRule.findMany({
       where,
       orderBy: { id: 'asc' },
     });
+    const ruleVersions = payrollSetup
+      ? await tx.formulaVersion.findMany({
+          where: {
+            tenantId,
+            id: { in: allRules.map((rule) => rule.formulaId) },
+          },
+          select: { id: true, code: true },
+        })
+      : [];
+    const rules = payrollSetup
+      ? allRules.filter((rule) =>
+          requiredCodes.includes(
+            ruleVersions.find((version) => version.id === rule.formulaId)
+              ?.code ?? '',
+          ),
+        )
+      : allRules;
     check(
-      rules.length === p.requiredCodes.length &&
-        rules.every((x) => x.verifiedBy),
+      rules.length === requiredCodes.length &&
+        rules.every((rule) => rule.verifiedBy),
       'Verified statutory configuration required for every applicable rule',
     );
     const ledger: { code: string; category: string; amount: string }[] = [],
@@ -436,12 +547,14 @@ export class PayrollService {
         r.days.length,
       );
       const result = a.result as unknown as {
+        structureSetup?: StructureSetup;
         components: {
           code: string;
           category: Category;
           proratable: boolean;
           formulaVersionId: string;
           amount: string;
+          unitAmount?: string;
         }[];
       };
       segments.push({
@@ -475,15 +588,35 @@ export class PayrollService {
           'Remove simulated overtime from salary structure before processing actual overtime',
         );
         const reduce = policy.prorationMode === 'EARNINGS' && line.proratable;
-        const amount = await call(
-          'PAY-019',
-          {
-            MONTHLY_SALARY: line.amount,
-            PAYABLE_DAYS: (reduce ? basis.payable : basis.service).toFixed(20),
-            SALARY_DAYS: String(denominator),
-          },
-          when,
-        );
+        const unitType = result.structureSetup?.salaryType;
+        const units =
+          unitType === 'Hourly' ? hourlyPayableUnits(segment) : basis.payable;
+        const unitRated =
+          reduce &&
+          unitType !== undefined &&
+          unitType !== 'Monthly' &&
+          line.unitAmount !== undefined;
+        const amount = unitRated
+          ? await call(
+              'PAY-019',
+              {
+                MONTHLY_SALARY: line.unitAmount,
+                PAYABLE_DAYS: units.toFixed(20),
+                SALARY_DAYS: '1',
+              },
+              when,
+            )
+          : await call(
+              'PAY-019',
+              {
+                MONTHLY_SALARY: line.amount,
+                PAYABLE_DAYS: (reduce ? basis.payable : basis.service).toFixed(
+                  20,
+                ),
+                SALARY_DAYS: String(denominator),
+              },
+              when,
+            );
         ledger.push({ code: line.code, category: line.category, amount });
         if (line.proratable && line.category === 'EARNING')
           lopBase = lopBase.plus(line.amount);
@@ -546,7 +679,7 @@ export class PayrollService {
         r.start,
       );
       check(
-        p.requiredCodes.includes(f.version.code) && !used.has(f.version.code),
+        requiredCodes.includes(f.version.code) && !used.has(f.version.code),
         'Statutory coverage mismatch',
       );
       used.add(f.version.code);
@@ -590,6 +723,7 @@ export class PayrollService {
       month: p.month,
       employeeId: e.id,
       currency: first.currency,
+      ...(payrollSetup ? { paymentMode: payrollSetup.paymentMode } : {}),
       segments,
       ledger,
       adjustments: adjustments.map((x) => x.id),

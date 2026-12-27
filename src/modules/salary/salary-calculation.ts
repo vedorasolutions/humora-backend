@@ -140,6 +140,7 @@ export function calculateSalary(
   inputs: Record<string, unknown>,
   precision: number,
   actorId: string,
+  monthlyUnits?: number,
 ) {
   const configuration = plan(lines);
   check(
@@ -191,8 +192,15 @@ export function calculateSalary(
     }
     if (Object.hasOwn(line.formula.inputs, 'manualAuthorizer'))
       formulaInputs.manualAuthorizer = actorId;
-    const amount = money(line.formula.calculate(formulaInputs), precision);
-    values[line.code] = amount;
+    const unitAmount = money(line.formula.calculate(formulaInputs), precision);
+    const amount =
+      monthlyUnits === undefined
+        ? unitAmount
+        : money(
+            new Decimal(unitAmount).times(monthlyUnits).toString(),
+            precision,
+          );
+    values[line.code] = unitAmount;
     amounts[line.category].push(amount);
     return {
       code: line.code,
@@ -202,6 +210,7 @@ export function calculateSalary(
       componentId: line.componentId,
       formulaVersionId: line.formulaVersionId,
       amount,
+      ...(monthlyUnits === undefined ? {} : { unitAmount }),
     };
   });
   const sum = (list: string[]) =>

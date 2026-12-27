@@ -46,6 +46,27 @@ export async function verifyOrganization(
       'shifts',
     ]) {
       const url = org + kind;
+      const formUrl = org + 'form-settings/' + kind;
+      expect((await get(formUrl).expect(200)).body.fields).toEqual({});
+      await put(formUrl, {
+        fields: { name: { label: 'Name', required: false, visible: false } },
+      }).expect(400);
+      const optionalField = kind === 'banks' ? 'code' : 'description';
+      const field = {
+        label: 'Custom ' + optionalField,
+        required: true,
+        visible: true,
+      };
+      await put(formUrl, { fields: { [optionalField]: field } }).expect(200);
+      expect(
+        (await get(formUrl).expect(200)).body.fields[optionalField],
+      ).toEqual(field);
+      await post(url, {
+        name: 'Missing required field',
+        ...(kind === 'banks' ? {} : { code: 'MISSING' }),
+        ...(kind === 'shifts' ? { startTime: '09:00', endTime: '17:00' } : {}),
+      }).expect(400);
+      await put(formUrl, { fields: {} }).expect(200);
       const info = {
         name: ' Test  Record ',
         code: 'test',
@@ -103,6 +124,19 @@ export async function verifyOrganization(
       startTime: '09:00',
       endTime: '09:00',
     }).expect(400);
+    const branchForm = branches + '/form-settings';
+    await put(branchForm, {
+      fields: {
+        address: { label: 'Office address', required: true, visible: true },
+      },
+    }).expect(200);
+    expect((await get(branchForm).expect(200)).body.fields.address.label).toBe(
+      'Office address',
+    );
+    await post(branches, { name: 'Missing address', code: 'MISSING' }).expect(
+      400,
+    );
+    await put(branchForm, { fields: {} }).expect(200);
     const branch = { name: 'East', code: 'east', address: '100 Main Street' };
     const id: string = (await post(branches, branch).expect(201)).body.id;
     const branchUrl = branches + '/' + id;
@@ -166,6 +200,9 @@ export async function verifyOrganization(
     await remove(branchUrl).expect(200);
   } finally {
     await db.withTenant(tenantId, async (tx) => {
+      await tx.tenantSetting.deleteMany({
+        where: { tenantId, key: { startsWith: 'reference_form:' } },
+      });
       await tx.holiday.deleteMany({ where: { tenantId } });
       await tx.weeklyOff.deleteMany({ where: { tenantId } });
       await tx.department.deleteMany({ where: { tenantId } });

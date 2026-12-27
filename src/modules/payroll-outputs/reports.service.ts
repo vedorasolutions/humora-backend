@@ -499,7 +499,12 @@ export class PayrollReportsService {
                 'Policy reference': segment.policyId,
               });
           } else if (kind === 'bank') {
-            if (r.reversal || r.pendingReversal || new Decimal(d.net).eq(0))
+            if (
+              d.paymentMode === 'Cash' ||
+              r.reversal ||
+              r.pendingReversal ||
+              new Decimal(d.net).eq(0)
+            )
               continue;
             let details:
               | {

@@ -23,10 +23,13 @@ import type { AuthenticatedRequest } from '../../auth/auth-context.js';
 import { RequireTenantPermission } from '../../auth/permission.decorator.js';
 import { PermissionGuard } from '../../auth/permission.guard.js';
 import { AuthDatabaseService } from '../../database/auth-database.service.js';
+import { ReferenceFormDto, referenceKind } from './reference-form.js';
+import { employeeLookupKind } from './employee-lookups.js';
 import { OrganizationService } from './organization.service.js';
 import {
   ProfileDto,
   MasterDto,
+  EmployeeLookupDto,
   BankDto,
   EmploymentTypeDto,
   HolidayDto,
@@ -65,6 +68,69 @@ class CalendarGuard implements CanActivate {
 @RequireTenantPermission('tenant.organization.manage')
 export class OrganizationController {
   constructor(private readonly service: OrganizationService) {}
+
+  @Get('employee-lookups/:kind')
+  listEmployeeLookup(
+    @TenantId() tenantId: string,
+    @Param('kind') kind: string,
+  ) {
+    return this.service.listEmployeeLookup(tenantId, employeeLookupKind(kind));
+  }
+  @Post('employee-lookups/:kind')
+  createEmployeeLookup(
+    @TenantId() tenantId: string,
+    @Param('kind') kind: string,
+    @Body() input: EmployeeLookupDto,
+  ) {
+    return this.service.saveEmployeeLookup(
+      tenantId,
+      employeeLookupKind(kind),
+      input,
+    );
+  }
+  @Put('employee-lookups/:kind/:id')
+  updateEmployeeLookup(
+    @TenantId() tenantId: string,
+    @Param('kind') kind: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: EmployeeLookupDto,
+  ) {
+    return this.service.saveEmployeeLookup(
+      tenantId,
+      employeeLookupKind(kind),
+      input,
+      id,
+    );
+  }
+  @Delete('employee-lookups/:kind/:id')
+  deleteEmployeeLookup(
+    @TenantId() tenantId: string,
+    @Param('kind') kind: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.deleteEmployeeLookup(
+      tenantId,
+      employeeLookupKind(kind),
+      id,
+    );
+  }
+
+  @Get('form-settings/:kind')
+  referenceForm(@TenantId() tenantId: string, @Param('kind') kind: string) {
+    return this.service.referenceForm(tenantId, referenceKind(kind));
+  }
+  @Put('form-settings/:kind')
+  configureReferenceForm(
+    @TenantId() tenantId: string,
+    @Param('kind') kind: string,
+    @Body() input: ReferenceFormDto,
+  ) {
+    return this.service.configureReferenceForm(
+      tenantId,
+      referenceKind(kind),
+      input,
+    );
+  }
 
   @Get('profile')
   profile(@TenantId() tenantId: string) {

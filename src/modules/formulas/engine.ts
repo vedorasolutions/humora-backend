@@ -277,7 +277,14 @@ export function validate(rule: Rule) {
     );
   for (const [key, value] of Object.entries(rule.parameters)) {
     ensure(rule.variables[key] === 'decimal', 'Invalid parameter');
-    decimal(value);
+    const number = decimal(value);
+    if (key === 'BASIC_PERCENTAGE')
+      ensure(
+        number.gte(0) && number.lte(100),
+        'Basic percentage must be between zero and 100',
+      );
+    if (key === 'BASIC_AMOUNT')
+      ensure(number.gte(0), 'Basic amount must be nonnegative');
   }
   for (const [key, code] of Object.entries(rule.dependencies))
     ensure(
@@ -308,8 +315,12 @@ export function validate(rule: Rule) {
     );
   if (rule.kind === 'percentage')
     ensure(
-      tree.token === '*' && tree.children.length === 2,
-      'Percentage rules require base multiplied by rate',
+      (tree.token === '*' && tree.children.length === 2) ||
+        (tree.token === '/' &&
+          tree.children[0]?.token === '*' &&
+          tree.children[1]?.token === '100' &&
+          tree.children[1].children.length === 0),
+      'Percentage rules require base multiplied by rate or percentage divided by 100',
     );
   if (rule.kind === 'conditional')
     ensure(
@@ -388,6 +399,24 @@ export function evaluate(
       values[key] = value.map(decimal);
     } else {
       const number = decimal(value);
+      if (key === 'ANNUAL_CTC')
+        ensure(number.gte(0), 'Annual CTC must be nonnegative');
+      if (
+        [
+          'MONTHLY_CTC',
+          'NON_GROSS_CTC_COMPONENTS',
+          'EMPLOYER_CONTRIBUTIONS',
+          'OTHER_CTC_COSTS',
+        ].includes(key)
+      )
+        ensure(number.gte(0), 'CTC amount must be nonnegative: ' + key);
+      if (key === 'TARGET_GROSS' || key === 'BASIC_AMOUNT')
+        ensure(number.gte(0), 'Salary amount must be nonnegative: ' + key);
+      if (key === 'BASIC_PERCENTAGE')
+        ensure(
+          number.gte(0) && number.lte(100),
+          'Basic percentage must be between zero and 100',
+        );
       if (key.endsWith('_RATE') && key !== 'HOURLY_RATE')
         ensure(
           number.gte(0) && number.lte(1),

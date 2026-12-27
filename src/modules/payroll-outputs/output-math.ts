@@ -3,6 +3,7 @@ import { check } from '../people/access.js';
 import { attendanceDigest } from '../attendance/attendance-review.math.js';
 export type LedgerLine = { code: string; category: string; amount: string };
 export type PayrollData = {
+  paymentMode?: 'Bank Transfer' | 'Cash';
   snapshotId: string;
   snapshotDigest: string;
   month: string;

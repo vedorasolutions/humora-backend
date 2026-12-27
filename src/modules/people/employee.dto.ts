@@ -11,7 +11,7 @@ export class StatusDto {
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
 export const profileKeys =
-  'middleName preferredName mobile personalEmail officialEmail alternatePhone birthDate gender maritalStatus bloodGroup nationality workMode probationDate confirmationDate contractStart contractEnd currentAddress permanentAddress emergencyName relationship emergencyPhone emergencyName2 relationship2 emergencyPhone2 education experience'.split(
+  'middleName preferredName mobile personalEmail officialEmail alternatePhone birthDate gender maritalStatus bloodGroup nationality workMode probationDate confirmationDate contractStart contractEnd currentAddress permanentAddress emergencyName relationship emergencyPhone emergencyName2 relationship2 emergencyPhone2 education experience categoryId qualificationId institution course specialization passingYear academicScore academicScoreType academicScoreScale previousEmployer experienceLevel experienceYears experienceMonths probationPeriod setupComplete bankBranchId'.split(
     ' ',
   );
 export const privateKeys =
@@ -58,6 +58,15 @@ export function parseEmployee(payload: string, current?: Fields) {
     data.firstName && data.firstName.length <= 100 && data.mobile,
     'First name and mobile are required.',
   );
+  for (const name of ['firstName', 'lastName']) {
+    if (data[name])
+      check(
+        data[name].length <= 100 &&
+          /\p{L}/u.test(data[name]) &&
+          /^[\p{L}\p{M} .’'-]+$/u.test(data[name]),
+        'Enter a valid employee name.',
+      );
+  }
   for (const key of [
     'mobile',
     'alternatePhone',
@@ -70,8 +79,82 @@ export function parseEmployee(payload: string, current?: Fields) {
           data[key].replace(/\D/g, '').length >= 7,
         'Enter a valid phone number.',
       );
+  if (data.mobile) {
+    const digits = data.mobile.replace(/\D/g, '');
+    const international = data.mobile.startsWith('+');
+    if (international && digits.startsWith('91'))
+      check(digits.length === 12, 'Enter a valid Indian mobile number.');
+    check(digits.length <= 15, 'Enter a valid mobile number.');
+    data.mobile = international
+      ? '+' + digits
+      : digits.length === 10
+        ? '+91' + digits
+        : digits;
+  }
   for (const key of ['personalEmail', 'officialEmail'])
-    if (data[key]) check(isEmail(data[key]), 'Invalid email.');
+    if (data[key]) {
+      check(isEmail(data[key]), 'Invalid email.');
+      data[key] = data[key].toLowerCase();
+    }
+  if (data.accountNumber)
+    check(
+      /^\d{1,34}$/.test(data.accountNumber),
+      'Account number must contain digits.',
+    );
+  if (data.ifsc) {
+    data.ifsc = data.ifsc.toUpperCase();
+    check(
+      /^[A-Z]{4}0[A-Z0-9]{6}$/.test(data.ifsc),
+      'Enter a valid 11-character IFSC.',
+    );
+  }
+  for (const [field, max] of [
+    ['probationPeriod', 120],
+    ['experienceYears', 80],
+    ['experienceMonths', 11],
+  ] as const)
+    if (data[field])
+      check(
+        /^\d+$/.test(data[field]) && Number(data[field]) <= max,
+        'Enter a valid non-negative duration.',
+      );
+  if (data.passingYear)
+    check(
+      /^\d{4}$/.test(data.passingYear) &&
+        Number(data.passingYear) >= 1900 &&
+        Number(data.passingYear) <= new Date().getUTCFullYear(),
+      'Enter a valid passing year.',
+    );
+  if (data.academicScoreType)
+    check(
+      ['Percentage', 'CGPA', 'Not applicable'].includes(data.academicScoreType),
+      'Select a valid score type.',
+    );
+  if (data.academicScore) {
+    check(
+      /^\d+(?:\.\d+)?$/.test(data.academicScore),
+      'Enter a valid academic score.',
+    );
+    const max =
+      data.academicScoreType === 'CGPA'
+        ? Number(data.academicScoreScale || '10')
+        : 100;
+    check(
+      Number.isFinite(max) &&
+        max > 0 &&
+        max <= 100 &&
+        Number(data.academicScore) <= max,
+      'Academic score is outside the selected scale.',
+    );
+  }
+  if (data.experienceLevel)
+    check(
+      ['Fresher', 'Experienced'].includes(data.experienceLevel),
+      'Select valid experience type.',
+    );
+  if (data.setupComplete)
+    check(data.setupComplete === 'yes', 'Invalid employee setup state.');
+
   for (const key of [
     'birthDate',
     'probationDate',

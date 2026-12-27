@@ -1,3 +1,12 @@
+import { randomUUID } from 'node:crypto';
+import {
+  structureSetup,
+  readStructureSetup,
+  readStructureSetups,
+  saveStructureSetup,
+  monthlyUnits,
+  preparePayrollSetup,
+} from './salary-setup-profile.js';
 import { invalidatePayrollFromMonth } from '../payroll/payroll-review-state.js';
 import {
   Injectable,
@@ -56,6 +65,7 @@ export type PolicyBody = MasterBody & {
 export type StructureBody = MasterBody & {
   policyId: string;
   lines: { componentId: string; bindings: Bindings }[];
+  setup?: unknown;
 };
 export type AssignmentBody = {
   employeeId: string;
@@ -63,6 +73,7 @@ export type AssignmentBody = {
   effectiveFrom: string;
   inputs: Record<string, unknown>;
   reason: string;
+  payrollSetup?: unknown;
 };
 function string(value: unknown, field: string, max = 160) {
   check(
@@ -185,10 +196,15 @@ export class SalaryService {
         },
         orderBy: [{ code: 'asc' }, { version: 'desc' }],
       });
+      const setups = await readStructureSetups(tx, tenantId);
       return {
         components,
         policies,
-        structures,
+        structures: structures.map((structure) => ({
+          ...structure,
+          setup: setups.get(structure.id),
+        })),
+
         employees,
         assignments,
         formulas: formulas.filter((f) =>
@@ -466,6 +482,13 @@ export class SalaryService {
         true,
       );
       plan(lines);
+      const setup = structureSetup(
+        body.setup,
+        lines
+          .filter((line) => line.category === 'EARNING')
+          .map((line) => line.code),
+        policy,
+      );
       await this.totals(
         tx,
         actor,
@@ -485,6 +508,7 @@ export class SalaryService {
           policyId: policy.id,
         },
       });
+      if (setup) await saveStructureSetup(tx, actor.tenantId, row.id, setup);
       await tx.salaryStructureLine.createMany({
         data: lines.map((line) => ({
           tenantId: actor.tenantId,
@@ -539,15 +563,18 @@ export class SalaryService {
       policy.precision,
       policy.currency,
     );
+    const setup = await readStructureSetup(tx, actor.tenantId, structure.id);
     const result = calculateSalary(
       lines,
       totals,
       inputs,
       policy.precision,
       actor.userId,
+      monthlyUnits(setup),
     );
     return {
       ...result,
+      ...(setup ? { structureSetup: setup } : {}),
       structureId: structure.id,
       policyId: policy.id,
       currency: policy.currency,
@@ -638,8 +665,24 @@ export class SalaryService {
         where: { tenantId: actor.tenantId, employeeId: employee.id },
         orderBy: { version: 'desc' },
       });
+      const assignmentId = randomUUID();
+      const setup = await readStructureSetup(tx, actor.tenantId, structure.id);
+      const payrollSetup = await preparePayrollSetup(
+        tx,
+        scope,
+        employee,
+        assignmentId,
+        body.payrollSetup,
+        setup,
+        previousId,
+      );
+      check(
+        !setup || payrollSetup,
+        'Complete payment and statutory configuration before saving the salary assignment.',
+      );
       const row = await tx.salaryAssignment.create({
         data: {
+          id: assignmentId,
           tenantId: actor.tenantId,
           employeeId: employee.id,
           structureId: structure.id,
@@ -647,7 +690,10 @@ export class SalaryService {
           version: (prior?.version ?? 0) + 1,
           effectiveFrom: when,
           inputs: json(body.inputs),
-          result: json(result),
+          result: json({
+            ...result,
+            ...(payrollSetup ? { payrollSetup } : {}),
+          }),
           reason: string(body.reason, 'Reason', 500),
           createdBy: actor.userId,
         },

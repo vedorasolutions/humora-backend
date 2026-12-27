@@ -31,6 +31,8 @@ import { TenantAdminModule } from '../tenant-admin/tenant-admin.module.js';
 import { Access, Principal, type Actor } from './access.js';
 import { Storage, upload, type Upload } from './storage.js';
 import { EmployeeDto, StatusDto } from './employee.dto.js';
+import { EmployeeCodeDto } from './employee-code.js';
+import { EmployeeFormDto } from './employee-form.js';
 import { EmployeesService } from './employees.service.js';
 import {
   DocumentsService,
@@ -46,6 +48,35 @@ class EmployeesController {
   constructor(private service: EmployeesService) {}
   @Get() list(@Principal() p: Actor) {
     return this.service.list(p);
+  }
+  @Get('form-settings')
+  formSettings(@Principal() p: Actor) {
+    return this.service.formSettings(p);
+  }
+  @Put('form-settings')
+  @Need('tenant.organization.manage')
+  configureForm(@Principal() p: Actor, @Body() input: EmployeeFormDto) {
+    return this.service.configureForm(p, input);
+  }
+  @Get('code-settings')
+  @Need('tenant.organization.manage')
+  codeSettings(@Principal() p: Actor) {
+    return this.service.codeSettings(p);
+  }
+  @Put('code-settings')
+  @Need('tenant.organization.manage')
+  configureCode(@Principal() p: Actor, @Body() input: EmployeeCodeDto) {
+    return this.service.configureCode(p, input);
+  }
+  @Get('code-preview')
+  @Need('tenant.employees.manage')
+  codePreview(@Principal() p: Actor) {
+    return this.service.codePreview(p);
+  }
+  @Get('separation-types')
+  @Need('tenant.employees.separate')
+  separationTypes(@Principal() p: Actor) {
+    return this.service.separationTypes(p);
   }
   @Get('masters') masters(@Principal() p: Actor) {
     return this.service.masters(p);

@@ -70,12 +70,19 @@ export async function captureOutputContext(
 }
 export function bankDetails(
   tenantId: string,
-  context: { finalizedId: string; bankCiphertext: string | null },
+  context: {
+    finalizedId: string;
+    bankCiphertext: string | null;
+    bankName: string | null;
+  },
 ) {
   const fields = unseal(context.bankCiphertext, tenantId + context.finalizedId);
   check(
-    fields.accountNumber && fields.ifsc && fields.accountHolder,
-    'Missing captured bank account, holder or routing code',
+    context.bankName &&
+      fields.accountNumber &&
+      fields.ifsc &&
+      fields.accountHolder,
+    'Missing captured bank, account, holder or routing code',
   );
   return {
     accountNumber: fields.accountNumber,

@@ -47,11 +47,60 @@ export async function verifyPeople(
       mobile: '9876543210',
       joiningDate: '2020-01-01',
     };
+    const formSettings = people + '/form-settings';
+    await api
+      .put(formSettings)
+      .set('Cookie', cookie)
+      .send({
+        fields: {
+          code: { label: 'Employee Code', required: false, visible: false },
+        },
+      })
+      .expect(400);
+    await api
+      .put(formSettings)
+      .set('Cookie', cookie)
+      .send({
+        fields: {
+          lastName: { label: 'Family name', required: true, visible: true },
+        },
+      })
+      .expect(200);
+    expect((await get(formSettings).expect(200)).body.fields.lastName).toEqual({
+      label: 'Family name',
+      required: true,
+      visible: true,
+    });
+    await post(people, { payload: JSON.stringify(form) }).expect(400);
+    await api
+      .put(formSettings)
+      .set('Cookie', cookie)
+      .send({
+        fields: {
+          lastName: { label: 'Family name', required: false, visible: false },
+        },
+      })
+      .expect(200);
+    const codeSettings = people + '/code-settings';
+    await api
+      .put(codeSettings)
+      .set('Cookie', cookie)
+      .send({ prefix: 'hr-', suffix: '-in', startingNumber: 1001, digits: 5 })
+      .expect(200)
+      .expect((response) => {
+        expect(response.body.preview).toBe('HR-01001-IN');
+      });
+    expect((await get(people + '/code-preview').expect(200)).body.preview).toBe(
+      'HR-01001-IN',
+    );
     const boss: string = (
       await post(people, {
-        payload: JSON.stringify({ ...form, code: 'boss' }),
+        payload: JSON.stringify(form),
       }).expect(201)
     ).body.id;
+    expect((await get(people + '/' + boss).expect(200)).body.code).toBe(
+      'HR-01001-IN',
+    );
     const head = people + '/departments/' + departmentId + '/head';
     await api
       .put(head)
@@ -68,6 +117,9 @@ export async function verifyPeople(
         firstName: 'Future',
       }),
     }).expect(201);
+    expect(
+      (await get(people + '/' + future.body.id).expect(200)).body.code,
+    ).toBe('HR-01002-IN');
     await api
       .put(head)
       .set('Cookie', cookie)
@@ -75,8 +127,8 @@ export async function verifyPeople(
       .expect(400);
     await post(people + '/' + future.body.id + '/invite', {}).expect(400);
     await post(people, {
-      payload: JSON.stringify({ ...form, code: 'BOSS' }),
-    }).expect(409);
+      payload: JSON.stringify({ ...form, code: 'HR-01001-IN' }),
+    }).expect(400);
     await post(people, {
       payload: JSON.stringify({ ...form, branchId: foreignBranch }),
     }).expect(400);
@@ -518,6 +570,124 @@ export async function verifyPeople(
     }).expect(201);
     await api.get(people).set('Cookie', employeeCookie).expect(401);
     await mine().expect(401);
+
+    // Reusing an old format must skip codes already assigned to employees.
+    for (const suffix of ['-ALT', '-IN'])
+      await api
+        .put(codeSettings)
+        .set('Cookie', cookie)
+        .send({ prefix: 'HR-', suffix, startingNumber: 1001, digits: 5 })
+        .expect(200);
+    const concurrent = await Promise.all(
+      ['Concurrent one', 'Concurrent two'].map((firstName) =>
+        post(people, {
+          payload: JSON.stringify({ ...form, firstName }),
+        }).expect(201),
+      ),
+    );
+    const assigned = await Promise.all(
+      concurrent.map((created) =>
+        get(people + '/' + created.body.id).expect(200),
+      ),
+    );
+    expect(assigned.map((response) => response.body.code).sort()).toEqual([
+      'HR-01006-IN',
+      'HR-01007-IN',
+    ]);
+    expect((await get(people + '/' + boss).expect(200)).body.code).toBe(
+      'HR-01001-IN',
+    );
+
+    const designationId = (
+      await post('/api/v1/organization/designations', {
+        name: 'Setup Engineer',
+        code: 'SETUP',
+      }).expect(201)
+    ).body.id;
+    const employmentTypeId = (
+      await post('/api/v1/organization/employment-types', {
+        name: 'Setup Permanent',
+        code: 'SETUP',
+      }).expect(201)
+    ).body.id;
+    const bankId = (
+      await post('/api/v1/organization/banks', {
+        name: 'Setup Bank',
+        code: 'SETUP',
+      }).expect(201)
+    ).body.id;
+    const bankBranch = (
+      await post('/api/v1/organization/employee-lookups/bank-branches', {
+        name: 'Noida Branch',
+        code: 'DEMO0000001',
+        bankId,
+      }).expect(201)
+    ).body;
+    const options = (await get(people + '/masters').expect(200)).body;
+    expect(options.categoryId.length).toBeGreaterThan(0);
+    expect(options.qualificationId.length).toBeGreaterThan(0);
+    expect(options.bankBranchId).toContainEqual(
+      expect.objectContaining({ id: bankBranch.id, bankId }),
+    );
+    const approvedForm = {
+      ...form,
+      firstName: 'Aarav',
+      lastName: 'Sharma',
+      setupComplete: 'yes',
+      designationId,
+      employmentTypeId,
+      categoryId: options.categoryId[0].id,
+      qualificationId: options.qualificationId.find(
+        (item: { code: string }) => item.code !== 'NONE',
+      ).id,
+      institution: 'Example University',
+      course: 'B.Tech',
+      specialization: 'Computer Science',
+      passingYear: '2022',
+      academicScoreType: 'CGPA',
+      academicScoreScale: '10',
+      academicScore: '8.9',
+      experienceLevel: 'Experienced',
+      experienceYears: '3',
+      experienceMonths: '6',
+      previousEmployer: 'Example Software',
+      probationPeriod: '3',
+      confirmationDate: '2020-04-01',
+      bankId,
+      bankBranchId: bankBranch.id,
+      accountHolder: 'Aarav Sharma',
+      accountNumber: '00000000001',
+    };
+    for (const invalid of [
+      { designationId: '' },
+      { academicScore: '11' },
+      { ifsc: 'TEST0000001' },
+      { experienceMonths: '12' },
+      { firstName: '123' },
+    ])
+      await post(people, {
+        payload: JSON.stringify({ ...approvedForm, ...invalid }),
+      }).expect(400);
+    const approved = await post(people, {
+      payload: JSON.stringify(approvedForm),
+    }).expect(201);
+    const detail = (await get(people + '/' + approved.body.id).expect(200))
+      .body;
+    expect(detail.profile).toMatchObject({
+      categoryId: approvedForm.categoryId,
+      qualificationId: approvedForm.qualificationId,
+      experienceYears: '3',
+      experienceMonths: '6',
+      bankBranchId: bankBranch.id,
+    });
+    expect(detail.bankBranch.name).toBe('Noida Branch');
+    expect(detail.masked.ifsc).toBe('••••0001');
+    await api
+      .delete(
+        '/api/v1/organization/employee-lookups/bank-branches/' + bankBranch.id,
+      )
+      .set('Cookie', cookie)
+      .expect(409);
   } finally {
     if (previous) process.env.EMPLOYEE_ENCRYPTION_KEY = previous;
     else delete process.env.EMPLOYEE_ENCRYPTION_KEY;
@@ -533,6 +703,10 @@ export async function verifyPeople(
       await unlink(
         resolve(process.env.PRIVATE_STORAGE_DIR || '.private', tenantId, id),
       );
+    await pool.query(
+      "DELETE FROM tenant_settings WHERE tenant_id=$1 AND (key IN ('employee_code', 'employee_form') OR key LIKE 'employee_lookup:%')",
+      [tenantId],
+    );
     for (const table of [
       'weekly_offs',
       'holidays',
@@ -543,6 +717,9 @@ export async function verifyPeople(
       'employment_events',
       'employees',
       'departments',
+      'designations',
+      'employment_types',
+      'banks',
     ])
       await pool.query('DELETE FROM ' + table + ' WHERE tenant_id=$1', [
         tenantId,

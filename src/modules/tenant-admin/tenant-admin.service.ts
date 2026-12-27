@@ -20,6 +20,12 @@ import {
   findOrCreateUser,
   isPrismaUniqueViolation,
 } from '../../auth/auth.helpers.js';
+import {
+  readReferenceForm,
+  saveReferenceForm,
+  validateReferenceForm,
+  type ReferenceFormDto,
+} from '../organization/reference-form.js';
 import { MailService } from '../../auth/mail.service.js';
 import type {
   AssignMembershipRolesDto,
@@ -394,6 +400,20 @@ export class TenantAdminService {
     );
   }
 
+  branchForm({ tenantId }: TenantAuthenticatedContext) {
+    return this.database.withTenant(tenantId, (tx) =>
+      readReferenceForm(tx, tenantId, 'branches'),
+    );
+  }
+  configureBranchForm(
+    { tenantId }: TenantAuthenticatedContext,
+    input: ReferenceFormDto,
+  ) {
+    return this.database.withTenant(tenantId, (tx) =>
+      saveReferenceForm(tx, tenantId, 'branches', input),
+    );
+  }
+
   createBranch(principal: TenantAuthenticatedContext, input: CreateBranchDto) {
     return this.changeBranch(principal, undefined, input);
   }
@@ -406,6 +426,7 @@ export class TenantAdminService {
     const { tenantId } = principal;
     try {
       return await this.database.withTenant(tenantId, async (tx) => {
+        if (input) await validateReferenceForm(tx, tenantId, 'branches', input);
         if (id && (!input || input.status === 'INACTIVE')) {
           await tx.$queryRaw`SELECT id FROM branches WHERE tenant_id=${tenantId}::uuid AND id=${id}::uuid FOR UPDATE`;
           const existing = await tx.branch.findUniqueOrThrow({

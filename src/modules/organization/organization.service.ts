@@ -1,14 +1,28 @@
 import {
+  employeeLookups,
+  saveEmployeeLookup,
+  deleteEmployeeLookup,
+  type EmployeeLookupKind,
+} from './employee-lookups.js';
+import {
   Injectable,
   BadRequestException,
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import {
+  readReferenceForm,
+  saveReferenceForm,
+  validateReferenceForm,
+  type ReferenceKind,
+  type ReferenceFormDto,
+} from './reference-form.js';
 import { DatabaseService } from '../../database/database.service.js';
 import type {
   ProfileDto,
   MasterDto,
+  EmployeeLookupDto,
   BankDto,
   EmploymentTypeDto,
   HolidayDto,
@@ -43,6 +57,40 @@ export class OrganizationService {
     }
   }
 
+  listEmployeeLookup(tenantId: string, kind: EmployeeLookupKind) {
+    return this.db.withTenant(tenantId, (tx) =>
+      employeeLookups(tx, tenantId, kind),
+    );
+  }
+  saveEmployeeLookup(
+    tenantId: string,
+    kind: EmployeeLookupKind,
+    input: EmployeeLookupDto,
+    id?: string,
+  ) {
+    return this.write(tenantId, (tx) =>
+      saveEmployeeLookup(tx, tenantId, kind, input, id),
+    );
+  }
+  deleteEmployeeLookup(tenantId: string, kind: EmployeeLookupKind, id: string) {
+    return this.write(tenantId, (tx) =>
+      deleteEmployeeLookup(tx, tenantId, kind, id),
+    );
+  }
+  referenceForm(tenantId: string, kind: ReferenceKind) {
+    return this.db.withTenant(tenantId, (tx) =>
+      readReferenceForm(tx, tenantId, kind),
+    );
+  }
+  configureReferenceForm(
+    tenantId: string,
+    kind: ReferenceKind,
+    input: ReferenceFormDto,
+  ) {
+    return this.write(tenantId, (tx) =>
+      saveReferenceForm(tx, tenantId, kind, input),
+    );
+  }
   profile(tenantId: string) {
     return this.db.withTenant(tenantId, (tx) =>
       tx.tenant.findUniqueOrThrow({
@@ -82,11 +130,12 @@ export class OrganizationService {
   }
   saveDepartment(tenantId: string, input: MasterDto, id?: string) {
     const data = { ...input, description: input.description?.trim() || null };
-    return this.write(tenantId, (tx) =>
-      id
+    return this.write(tenantId, async (tx) => {
+      await validateReferenceForm(tx, tenantId, 'departments', input);
+      return id
         ? tx.department.update({ where: { tenantId, id }, data })
-        : tx.department.create({ data: { tenantId, ...data } }),
-    );
+        : tx.department.create({ data: { tenantId, ...data } });
+    });
   }
   deleteDepartment(tenantId: string, id: string) {
     return this.write(tenantId, (tx) =>
@@ -104,11 +153,12 @@ export class OrganizationService {
   }
   saveDesignation(tenantId: string, input: MasterDto, id?: string) {
     const data = { ...input, description: input.description?.trim() || null };
-    return this.write(tenantId, (tx) =>
-      id
+    return this.write(tenantId, async (tx) => {
+      await validateReferenceForm(tx, tenantId, 'designations', input);
+      return id
         ? tx.designation.update({ where: { tenantId, id }, data })
-        : tx.designation.create({ data: { tenantId, ...data } }),
-    );
+        : tx.designation.create({ data: { tenantId, ...data } });
+    });
   }
   deleteDesignation(tenantId: string, id: string) {
     return this.write(tenantId, (tx) =>
@@ -123,11 +173,12 @@ export class OrganizationService {
   }
   saveGrade(tenantId: string, input: MasterDto, id?: string) {
     const data = { ...input, description: input.description?.trim() || null };
-    return this.write(tenantId, (tx) =>
-      id
+    return this.write(tenantId, async (tx) => {
+      await validateReferenceForm(tx, tenantId, 'grades', input);
+      return id
         ? tx.grade.update({ where: { tenantId, id }, data })
-        : tx.grade.create({ data: { tenantId, ...data } }),
-    );
+        : tx.grade.create({ data: { tenantId, ...data } });
+    });
   }
   deleteGrade(tenantId: string, id: string) {
     return this.write(tenantId, (tx) =>
@@ -149,11 +200,12 @@ export class OrganizationService {
       code: input.code ?? null,
       description: input.description?.trim() || null,
     };
-    return this.write(tenantId, (tx) =>
-      id
+    return this.write(tenantId, async (tx) => {
+      await validateReferenceForm(tx, tenantId, 'employment-types', input);
+      return id
         ? tx.employmentType.update({ where: { tenantId, id }, data })
-        : tx.employmentType.create({ data: { tenantId, ...data } }),
-    );
+        : tx.employmentType.create({ data: { tenantId, ...data } });
+    });
   }
   deleteEmploymentType(tenantId: string, id: string) {
     return this.write(tenantId, (tx) =>
@@ -171,16 +223,26 @@ export class OrganizationService {
   }
   saveBank(tenantId: string, input: BankDto, id?: string) {
     const data = { ...input, code: input.code ?? null };
-    return this.write(tenantId, (tx) =>
-      id
+    return this.write(tenantId, async (tx) => {
+      await validateReferenceForm(tx, tenantId, 'banks', input);
+      return id
         ? tx.bank.update({ where: { tenantId, id }, data })
-        : tx.bank.create({ data: { tenantId, ...data } }),
-    );
+        : tx.bank.create({ data: { tenantId, ...data } });
+    });
   }
   deleteBank(tenantId: string, id: string) {
-    return this.write(tenantId, (tx) =>
-      tx.bank.delete({ where: { tenantId, id }, select: { id: true } }),
-    );
+    return this.write(tenantId, async (tx) => {
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${tenantId},6))`;
+      if (
+        (await employeeLookups(tx, tenantId, 'bank-branches')).some(
+          (row) => row.bankId === id,
+        )
+      )
+        throw new ConflictException(
+          'Remove bank branches before deleting the bank.',
+        );
+      return tx.bank.delete({ where: { tenantId, id }, select: { id: true } });
+    });
   }
 
   listShifts(tenantId: string) {
@@ -192,11 +254,12 @@ export class OrganizationService {
     if (input.startTime === input.endTime)
       throw new BadRequestException('Shift start and end must differ.');
     const data = { ...input, description: input.description?.trim() || null };
-    return this.write(tenantId, (tx) =>
-      id
+    return this.write(tenantId, async (tx) => {
+      await validateReferenceForm(tx, tenantId, 'shifts', input);
+      return id
         ? tx.shift.update({ where: { tenantId, id }, data })
-        : tx.shift.create({ data: { tenantId, ...data } }),
-    );
+        : tx.shift.create({ data: { tenantId, ...data } });
+    });
   }
   deleteShift(tenantId: string, id: string) {
     return this.write(tenantId, (tx) =>

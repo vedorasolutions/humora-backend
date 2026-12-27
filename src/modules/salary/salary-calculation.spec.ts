@@ -62,9 +62,9 @@ const basic = line(
   'BASIC',
   'EARNING',
   formula(
-    'TARGET_GROSS * BASIC_RATE',
-    { TARGET_GROSS: 'decimal', BASIC_RATE: 'decimal' },
-    { BASIC_RATE: '0.50' },
+    'TARGET_GROSS * BASIC_PERCENTAGE / 100',
+    { TARGET_GROSS: 'decimal', BASIC_PERCENTAGE: 'decimal' },
+    { BASIC_PERCENTAGE: '50' },
   ),
   { TARGET_GROSS: { input: 'TARGET_GROSS' } },
 );

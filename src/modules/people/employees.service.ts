@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
+import { assertAttendanceOpen } from '../attendance/attendance-lock.js';
 import { randomUUID } from 'node:crypto';
 import type { Employee, Prisma } from '@prisma/client';
 import { AuthDatabaseService } from '../../database/auth-database.service.js';
@@ -29,7 +30,20 @@ import {
   type Fields,
   type StatusDto,
 } from './employee.dto.js';
+import { employeeLookups } from '../organization/employee-lookups.js';
 import { Storage, type Upload } from './storage.js';
+import {
+  allocateCode,
+  codeSettings,
+  configureCode,
+  type EmployeeCodeDto,
+} from './employee-code.js';
+import {
+  employeeFormSettings,
+  employeeFieldRequiredDuringSave,
+  saveEmployeeForm,
+  type EmployeeFormDto,
+} from './employee-form.js';
 
 const identity = { id: true, firstName: true, lastName: true, code: true };
 const label = { select: { id: true, name: true } };
@@ -112,10 +126,72 @@ export class EmployeesService {
       return rows.map((row) => visible(row, s));
     });
   }
+  formSettings(p: Actor) {
+    return this.access.run(p, 'employees.read', false, (tx) =>
+      employeeFormSettings(tx, p.tenantId),
+    );
+  }
+  configureForm(p: Actor, input: EmployeeFormDto) {
+    return this.access.run(p, 'organization.manage', true, (tx, s) => {
+      requireAccess(!s.branches);
+      return saveEmployeeForm(tx, p.tenantId, input);
+    });
+  }
+  codeSettings(p: Actor) {
+    return this.access.run(p, 'organization.manage', false, (tx) =>
+      codeSettings(tx, p.tenantId),
+    );
+  }
+  configureCode(p: Actor, input: EmployeeCodeDto) {
+    return this.access.run(p, 'organization.manage', true, (tx, s) => {
+      requireAccess(!s.branches);
+      return configureCode(tx, p.tenantId, input);
+    });
+  }
+  codePreview(p: Actor) {
+    return this.access.run(p, 'employees.manage', false, async (tx, s) => {
+      s.need('employees.read');
+      const { preview } = await codeSettings(tx, p.tenantId);
+      return { preview };
+    });
+  }
+  separationTypes(p: Actor) {
+    return this.access.run(p, 'employees.separate', false, async (tx) =>
+      (await employeeLookups(tx, p.tenantId, 'separation-types')).filter(
+        (item) => item.active,
+      ),
+    );
+  }
   masters(p: Actor) {
     return this.access.run(p, 'employees.manage', false, async (tx, s) => {
       const where = { tenantId: p.tenantId, active: true };
+      const lookups = await Promise.all([
+        employeeLookups(tx, p.tenantId, 'employee-categories'),
+        employeeLookups(tx, p.tenantId, 'qualifications'),
+        employeeLookups(tx, p.tenantId, 'separation-types'),
+        employeeLookups(tx, p.tenantId, 'bank-branches'),
+      ]);
       return {
+        categoryId: lookups[0].filter((row) => row.active),
+        qualificationId: lookups[1].filter((row) => row.active),
+        separationType: lookups[2].filter((row) => row.active),
+        bankBranchId: s.has('employees.private')
+          ? lookups[3].filter((row) => row.active)
+          : [],
+        departmentHead: (
+          await tx.employee.findMany({
+            where: {
+              ...s.people,
+              headsDepartmentId: { not: null },
+              status: { in: eligible },
+            },
+            select: { ...identity, headsDepartmentId: true },
+          })
+        ).map((e) => ({
+          id: e.id,
+          departmentId: e.headsDepartmentId,
+          name: [e.code, e.firstName, e.lastName].filter(Boolean).join(' '),
+        })),
         branchId: await tx.branch.findMany({
           where: {
             tenantId: p.tenantId,
@@ -226,14 +302,42 @@ export class EmployeesService {
             select: identity,
           })
         : null;
+      const profile = row.profile as Fields;
+      const [categories, qualifications, departmentHead, bankBranches] =
+        await Promise.all([
+          employeeLookups(tx, p.tenantId, 'employee-categories'),
+          employeeLookups(tx, p.tenantId, 'qualifications'),
+          row.departmentId
+            ? tx.employee.findFirst({
+                where: { ...s.people, headsDepartmentId: row.departmentId },
+                select: identity,
+              })
+            : null,
+          s.has('employees.private')
+            ? employeeLookups(tx, p.tenantId, 'bank-branches')
+            : Promise.resolve([]),
+        ]);
+      const { bankBranchId, ...publicProfile } = profile;
       return {
         ...rest,
+        profile: s.has('employees.private') ? profile : publicProfile,
+        departmentHead,
+        category: categories.find((item) => item.id === profile.categoryId),
+        qualification: qualifications.find(
+          (item) => item.id === profile.qualificationId,
+        ),
         photo: !!photoId,
         managerId: manager?.id,
         manager,
         hiddenManager: !!managerId && !manager,
         ...(s.has('employees.private')
-          ? { bank, bankId, masked: masked(unseal(secrets, p.tenantId + id)) }
+          ? {
+              bank,
+              bankId,
+              bankBranchId,
+              bankBranch: bankBranches.find((item) => item.id === bankBranchId),
+              masked: masked(unseal(secrets, p.tenantId + id)),
+            }
           : {}),
         ...(s.has('employees.separate') ? { reason } : {}),
       };
@@ -263,6 +367,7 @@ export class EmployeesService {
           check(!d.code || old.code === d.code, 'Employee code cannot change.');
           check(!d.invite, 'Use the portal action.');
         }
+        if (!old) check(!d.code, 'Employee code is generated automatically.');
         s.branch(uuid(d.branchId));
         check(
           await tx.branch.count({
@@ -326,6 +431,142 @@ export class EmployeesService {
           check(!managerId, 'Manager outside branch scope.');
           managerId = old.managerId;
         } else if (managerId) await validateManager(tx, s, id, managerId);
+        const oldProfile = (old?.profile ?? {}) as Fields;
+        if (d.bankBranchId !== undefined) s.need('employees.private');
+        if (d.bankBranchId && d.bankBranchId !== 'none') {
+          const selectedBranch = (
+            await employeeLookups(tx, tenantId, 'bank-branches')
+          ).find((item) => item.id === d.bankBranchId);
+          check(
+            selectedBranch &&
+              (selectedBranch.active ||
+                oldProfile.bankBranchId === selectedBranch.id) &&
+              selectedBranch.bankId === d.bankId,
+            'Select a bank branch belonging to the selected bank.',
+          );
+          check(
+            !d.ifsc || d.ifsc === selectedBranch.code,
+            'IFSC must match the selected bank branch.',
+          );
+          d.ifsc = selectedBranch.code;
+        } else if (
+          d.bankBranchId === 'none' ||
+          (s.has('employees.private') && old?.bankId !== (d.bankId || null))
+        ) {
+          delete d.bankBranchId;
+        } else if (oldProfile.bankBranchId) {
+          d.bankBranchId = oldProfile.bankBranchId;
+        }
+        if (s.has('employees.private') && d.bankId && d.ifsc) {
+          const known = (
+            await employeeLookups(tx, tenantId, 'bank-branches')
+          ).find(
+            (item) =>
+              item.active && item.bankId === d.bankId && item.code === d.ifsc,
+          );
+          if (known) d.bankBranchId = known.id;
+          else if (
+            !d.bankBranchId ||
+            d.bankBranchId === oldProfile.bankBranchId
+          ) {
+            const existingBranch = (
+              await employeeLookups(tx, tenantId, 'bank-branches')
+            ).find((item) => item.id === d.bankBranchId);
+            if (existingBranch?.code !== d.ifsc) delete d.bankBranchId;
+          }
+        }
+
+        const fullSetup =
+          d.setupComplete === 'yes' || oldProfile.setupComplete === 'yes';
+        if (fullSetup) {
+          check(
+            d.departmentId &&
+              d.designationId &&
+              d.employmentTypeId &&
+              d.categoryId &&
+              d.qualificationId,
+            'Department, designation, employment type, category and highest qualification are required to complete employee setup.',
+          );
+          check(
+            d.mobile.startsWith('+') && /^\+\d{7,15}$/.test(d.mobile),
+            'Enter a mobile number with country code.',
+          );
+        }
+        const categories = await employeeLookups(
+          tx,
+          tenantId,
+          'employee-categories',
+        );
+        if (d.categoryId)
+          check(
+            categories.some(
+              (item) =>
+                item.id === d.categoryId &&
+                (item.active || oldProfile.categoryId === item.id),
+            ),
+            'Select an active employee category.',
+          );
+        const qualifications = await employeeLookups(
+          tx,
+          tenantId,
+          'qualifications',
+        );
+        const qualification = qualifications.find(
+          (item) => item.id === d.qualificationId,
+        );
+        if (d.qualificationId) {
+          check(
+            qualification &&
+              (qualification.active ||
+                oldProfile.qualificationId === qualification.id),
+            'Select an active qualification.',
+          );
+          if (fullSetup && qualification.code !== 'NONE') {
+            check(
+              d.institution && d.passingYear && d.academicScoreType,
+              'Institution, passing year and score type are required for a completed qualification.',
+            );
+            if (d.academicScoreType !== 'Not applicable')
+              check(d.academicScore, 'Academic score is required.');
+            if (d.academicScoreType === 'CGPA')
+              check(
+                d.academicScoreScale &&
+                  Number(d.academicScoreScale) > 0 &&
+                  Number(d.academicScoreScale) <= 100,
+                'Select a valid CGPA scale.',
+              );
+          }
+        }
+        if (d.experienceLevel === 'Experienced')
+          check(
+            d.experienceYears !== undefined && d.experienceMonths !== undefined,
+            'Enter total experience in years and months.',
+          );
+        if (d.confirmationDate)
+          check(
+            date(d.confirmationDate) >= joiningDate,
+            'Confirmation date must be on or after joining date.',
+          );
+        const { fields } = await employeeFormSettings(tx, tenantId);
+        for (const [key, field] of Object.entries(fields)) {
+          if (
+            field.required &&
+            key !== 'code' &&
+            employeeFieldRequiredDuringSave(key) &&
+            (fullSetup ||
+              ![
+                'departmentId',
+                'designationId',
+                'employmentTypeId',
+                'categoryId',
+                'qualificationId',
+              ].includes(key))
+          )
+            check(
+              key === 'managerId' ? managerId : d[key],
+              field.label + ' is required.',
+            );
+        }
         const headsDepartmentId = d.head ? d.departmentId : null;
         if ((old?.headsDepartmentId ?? null) !== headsDepartmentId) {
           s.need('organization.manage');
@@ -344,6 +585,23 @@ export class EmployeesService {
           secrets = seal(values, tenantId + id);
         }
         const profile: Fields = {};
+        if (fullSetup) d.setupComplete = 'yes';
+        if (qualification?.code === 'NONE')
+          for (const key of [
+            'institution',
+            'course',
+            'specialization',
+            'passingYear',
+            'academicScoreType',
+            'academicScore',
+            'academicScoreScale',
+          ])
+            delete d[key];
+        if (d.experienceLevel === 'Fresher') {
+          delete d.previousEmployer;
+          d.experienceYears = '0';
+          d.experienceMonths = '0';
+        }
         for (const key of profileKeys) if (d[key]) profile[key] = d[key];
         const data = {
           firstName: d.firstName,
@@ -371,14 +629,7 @@ export class EmployeesService {
         };
         if (old) await tx.employee.update({ where: { id, tenantId }, data });
         else {
-          let code = d.code?.toUpperCase();
-          if (!code)
-            do {
-              const [seq] = await tx.$queryRaw<
-                { n: bigint }[]
-              >`SELECT nextval('employee_number') AS n`;
-              code = 'EMP-' + String(seq.n).padStart(5, '0');
-            } while (await tx.employee.count({ where: { tenantId, code } }));
+          const code = await allocateCode(tx, tenantId);
           await tx.employee.create({
             data: { ...data, id, tenantId, code, status },
           });
@@ -507,6 +758,11 @@ export class EmployeesService {
         if (separating) {
           s.need('employees.separate');
           check(d.separationType?.trim(), 'Separation type required.');
+          const types = await employeeLookups(tx, tenantId, 'separation-types');
+          check(
+            types.some((item) => item.active && item.name === d.separationType),
+            'Select an active separation type.',
+          );
         }
         const lastWorkingDate =
           notice || separating ? date(d.lastWorkingDate || '') : null;
@@ -518,6 +774,22 @@ export class EmployeesService {
                 : lastWorkingDate <= s.today),
             'Check last working date.',
           );
+        const oldLeaving = e.lastWorkingDate;
+        if (oldLeaving?.getTime() !== lastWorkingDate?.getTime()) {
+          const dates = [oldLeaving, lastWorkingDate].filter(
+            (value): value is Date => value !== null,
+          );
+          if (dates.length) {
+            const earliest = new Date(
+              Math.min(...dates.map((value) => value.getTime())) + 86400000,
+            );
+            const latest =
+              dates.length === 2
+                ? new Date(Math.max(...dates.map((value) => value.getTime())))
+                : undefined;
+            await assertAttendanceOpen(tx, tenantId, id, earliest, latest);
+          }
+        }
         const disable = !eligible.includes(status);
         if (disable) {
           if (

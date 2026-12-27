@@ -1,10 +1,18 @@
-import { Controller, Get, Header, Param, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  Param,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { AuthGuard } from '../../auth/auth.guard.js';
 import { PayrollReviewService } from '../payroll/payroll-review.service.js';
 import { AttendanceReviewService } from '../attendance/attendance-review.service.js';
 import { cycleStart } from './leave.math.js';
 import { DocumentsService } from './documents.service.js';
 import { Access, Principal, type Actor } from './access.js';
+import { workforceDashboard } from './workspace-dashboard.js';
 
 @Controller('workspace')
 @UseGuards(AuthGuard)
@@ -15,6 +23,18 @@ export class WorkspaceController {
     private readonly payroll: PayrollReviewService,
     private readonly attendance: AttendanceReviewService,
   ) {}
+
+  @Get('dashboard')
+  @Header('Cache-Control', 'private, no-store')
+  dashboard(
+    @Principal() actor: Actor,
+    @Query('start') start: string,
+    @Query('end') end: string,
+  ) {
+    return this.access.run(actor, 'employees.read', false, (tx, scope) =>
+      workforceDashboard(tx, scope, start, end),
+    );
+  }
 
   @Get('setup')
   @Header('Cache-Control', 'private, no-store')

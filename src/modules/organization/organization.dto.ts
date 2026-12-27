@@ -73,6 +73,10 @@ export class MasterDto extends ReferenceDto {
   code!: string;
   @IsOptional() @IsString() @MaxLength(500) description?: string;
 }
+export class EmployeeLookupDto extends MasterDto {
+  @IsOptional() @IsUUID('4') bankId?: string;
+  @IsOptional() @IsUUID('4') parentId?: string;
+}
 export class ShiftDto extends MasterDto {
   @Matches(clock, { message: 'Start time must use HH:mm.' }) startTime!: string;
   @Matches(clock, { message: 'End time must use HH:mm.' }) endTime!: string;

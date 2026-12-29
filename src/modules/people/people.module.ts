@@ -6,6 +6,7 @@ import {
   Get,
   Post,
   Put,
+  Delete,
   Body,
   Param,
   Query,
@@ -151,6 +152,11 @@ class EmployeesController {
     @UploadedFile() f?: Upload,
   ) {
     return this.service.save(p, d.payload, f, id);
+  }
+  @Delete(':id')
+  @Need('tenant.employees.manage')
+  remove(@Principal() p: Actor, @Param('id') id: string) {
+    return this.service.remove(p, id);
   }
   @Post(':id/invite') invite(@Principal() p: Actor, @Param('id') id: string) {
     return this.service.invite(p, id);

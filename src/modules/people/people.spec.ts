@@ -43,6 +43,19 @@ it('disallows notice before activation and rehire after separation', () => {
   expect(() => transition('Separated', 'Active')).toThrow();
   transition('Notice Period', 'Active');
 });
+it('validates employee login passwords without trimming or exposing them as profile fields', () => {
+  const payload = { firstName: 'Lee', mobile: '123456789' };
+  expect(
+    parseEmployee(JSON.stringify({ ...payload, password: ' valid123 ' }))
+      .password,
+  ).toBe(' valid123 ');
+  expect(() =>
+    parseEmployee(JSON.stringify({ ...payload, password: 'short' })),
+  ).toThrow('Password must be');
+  expect(() =>
+    parseEmployee(JSON.stringify({ ...payload, password: 'x'.repeat(129) })),
+  ).toThrow('Password must be');
+});
 it('checks extensions, size, MIME, signatures and photo restrictions', () => {
   const pdf = {
     originalname: 'file.pdf',

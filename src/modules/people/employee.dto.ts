@@ -19,7 +19,7 @@ export const privateKeys =
 const allowed = new Set([
   ...profileKeys,
   ...privateKeys,
-  ...'firstName lastName joiningDate code branchId departmentId designationId employmentTypeId gradeId shiftId managerId bankId head invite revision'.split(
+  ...'firstName lastName joiningDate code branchId departmentId designationId employmentTypeId gradeId shiftId managerId bankId head invite revision password'.split(
     ' ',
   ),
 ]);
@@ -52,7 +52,15 @@ export function parseEmployee(payload: string, current?: Fields) {
         v.length <= (['education', 'experience'].includes(k) ? 4000 : 500),
       'Invalid or oversized field.',
     );
-    if (v.trim()) data[k] = v.trim();
+    if (k === 'password') {
+      if (v.length) {
+        check(
+          v.length >= 8 && v.length <= 128,
+          'Password must be 8–128 characters.',
+        );
+        data[k] = v;
+      }
+    } else if (v.trim()) data[k] = v.trim();
   }
   check(
     data.firstName && data.firstName.length <= 100 && data.mobile,

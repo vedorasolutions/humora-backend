@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { assertAttendanceOpen } from '../attendance/attendance-lock.js';
 import { randomUUID } from 'node:crypto';
+import { hashPassword } from 'better-auth/crypto';
 import type { Employee, Prisma } from '@prisma/client';
 import { AuthDatabaseService } from '../../database/auth-database.service.js';
 import { TenantAdminService } from '../tenant-admin/tenant-admin.service.js';
@@ -354,6 +355,8 @@ export class EmployeesService {
     const d = parseEmployee(payload),
       id = existingId ? uuid(existingId) : randomUUID(),
       { tenantId } = p;
+    const passwordHash = d.password ? await hashPassword(d.password) : null;
+    delete d.password;
     const commit = (photo?: { id: string; mime: string; size: number }) =>
       this.access.run(p, 'employees.manage', true, async (tx, s) => {
         s.need('employees.read');
@@ -387,12 +390,18 @@ export class EmployeesService {
             old.branchId === d.branchId,
             'Linked portal accounts require a coordinated branch transfer.',
           );
-        if (d.invite) {
+        if (d.invite || passwordHash) {
           s.need('members.invite');
           check(
-            eligible.includes(status) && (d.officialEmail || d.personalEmail),
+            (eligible.includes(status) ||
+              (passwordHash && status === 'Upcoming')) &&
+              (d.officialEmail || d.personalEmail),
             'Portal requires an eligible employee and email.',
           );
+        }
+        if (passwordHash) {
+          check(!old?.membershipId, 'Employee already has a portal account.');
+          check(!d.invite, 'Choose a password or an email invitation.');
         }
         const active = (key: string) => ({
           where: { id: uuid(d[key]), tenantId, active: true },
@@ -634,6 +643,61 @@ export class EmployeesService {
             data: { ...data, id, tenantId, code, status },
           });
         }
+        if (passwordHash) {
+          const email = d.officialEmail || d.personalEmail;
+          const userId = randomUUID();
+          const [created] = await tx.$queryRaw<{ created: boolean }[]>`
+            SELECT humora_app.create_employee_credential(
+              ${userId}, ${randomUUID()}, ${email},
+              ${[d.firstName, d.lastName].filter(Boolean).join(' ')}, ${passwordHash}
+            ) AS created
+          `;
+          check(
+            created?.created,
+            'Email already has an account. Use the portal invitation instead.',
+          );
+          const role = await tx.tenantRole.findUniqueOrThrow({
+            where: { tenantId_code: { tenantId, code: 'EMPLOYEE' } },
+          });
+          const membership = await tx.tenantMembership.create({
+            data: {
+              tenantId,
+              userId,
+              status: status === 'Upcoming' ? 'SUSPENDED' : 'ACTIVE',
+            },
+          });
+          await tx.tenantMembershipRole.create({
+            data: {
+              tenantId,
+              membershipId: membership.id,
+              roleId: role.id,
+              assignedByUserId: p.userId,
+            },
+          });
+          await tx.tenantMembershipBranch.create({
+            data: {
+              tenantId,
+              membershipId: membership.id,
+              branchId: d.branchId,
+              assignedByUserId: p.userId,
+            },
+          });
+          await tx.employee.update({
+            where: { id, tenantId },
+            data: { membershipId: membership.id, portalEmail: email },
+          });
+          await tx.tenantAuditEvent.create({
+            data: {
+              tenantId,
+              actorMembershipId: p.membershipId,
+              platformActorId: p.companyPermissions ? p.userId : null,
+              actorUserId: p.userId,
+              action: 'tenant.members.password_created',
+              targetType: 'membership',
+              targetId: membership.id,
+            },
+          });
+        }
         const changes = old
           ? (
               [
@@ -740,6 +804,45 @@ export class EmployeesService {
       },
     );
   }
+  async remove(p: Actor, id: string) {
+    const { tenantId } = p;
+    const membershipId = await this.access.run(
+      p,
+      'employees.manage',
+      true,
+      async (tx, s) => {
+        const e = await s.person(tx, id);
+        requireAccess(!(await s.ownsEmployee(tx, e)));
+        const where = { tenantId, employeeId: id };
+        if (
+          (await tx.payrollAdjustment.count({ where })) ||
+          (await tx.payrollDraft.count({ where })) ||
+          (await tx.payrollStatRule.count({ where })) ||
+          (await tx.payrollReview.count({ where })) ||
+          (await tx.finalizedPayroll.count({ where }))
+        )
+          throw new ConflictException('Employee has linked payroll records.');
+        if (e.membershipId) await this.revoke(tx, e);
+        await tx.employmentEvent.deleteMany({ where });
+        await tx.employee.delete({ where: { tenantId, id } });
+        await tx.tenantAuditEvent.create({
+          data: {
+            tenantId,
+            actorMembershipId: p.membershipId,
+            platformActorId: p.companyPermissions ? p.userId : null,
+            actorUserId: p.userId,
+            action: 'tenant.employees.deleted',
+            targetType: 'employee',
+            targetId: id,
+          },
+        });
+        return e.membershipId;
+      },
+    );
+    if (membershipId)
+      await this.auth.session.deleteMany({ where: { tenantId, membershipId } });
+    return { id };
+  }
   async status(p: Actor, id: string, d: StatusDto) {
     const { tenantId } = p;
     const membershipId = await this.access.run(
@@ -791,6 +894,12 @@ export class EmployeesService {
           }
         }
         const disable = !eligible.includes(status);
+        if (e.status === 'Upcoming' && status === 'Active' && e.membershipId) {
+          await tx.tenantMembership.updateMany({
+            where: { tenantId, id: e.membershipId, status: 'SUSPENDED' },
+            data: { status: 'ACTIVE', authVersion: { increment: 1 } },
+          });
+        }
         if (disable) {
           if (
             e.headsDepartmentId ||

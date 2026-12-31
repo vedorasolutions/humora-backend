@@ -21,6 +21,7 @@ import {
   findOrCreateUser,
 } from '../../auth/auth.helpers.js';
 import { AuthDatabaseService } from '../../database/auth-database.service.js';
+import { RedisService } from '../../redis/redis.service.js';
 import { MailService } from '../../auth/mail.service.js';
 import type {
   CreateCompanyDto,
@@ -65,7 +66,15 @@ export class PlatformAdminService {
     private readonly database: AuthDatabaseService,
     private readonly mail: MailService,
     private readonly config: ConfigService<EnvironmentVariables, true>,
+    private readonly redis: RedisService,
   ) {}
+
+  private async invalidatePlatformCache(): Promise<void> {
+    await this.redis.delete(
+      'platform-admin:companies:v1',
+      'platform-admin:dashboard:v1',
+    );
+  }
 
   private get approveImmediately(): boolean {
     return (
@@ -93,6 +102,16 @@ export class PlatformAdminService {
   }
 
   async listCompanies() {
+    const cached = await this.redis.getJson<Awaited<ReturnType<PlatformAdminService['listCompaniesFromDatabase']>>>(
+      'platform-admin:companies:v1',
+    );
+    if (cached) return cached;
+    const result = await this.listCompaniesFromDatabase();
+    await this.redis.setJson('platform-admin:companies:v1', result, 30);
+    return result;
+  }
+
+  private async listCompaniesFromDatabase() {
     const companies = await this.database.$queryRaw<CompanyRow[]>`
       SELECT * FROM humora_app.platform_list_companies()
     `;
@@ -111,6 +130,16 @@ export class PlatformAdminService {
   }
 
   async dashboard() {
+    const cached = await this.redis.getJson<Awaited<ReturnType<PlatformAdminService['dashboardFromDatabase']>>>(
+      'platform-admin:dashboard:v1',
+    );
+    if (cached) return cached;
+    const result = await this.dashboardFromDatabase();
+    await this.redis.setJson('platform-admin:dashboard:v1', result, 30);
+    return result;
+  }
+
+  private async dashboardFromDatabase() {
     const [employees, users, activity] = await Promise.all([
       this.database.$queryRaw<{ tenant_id: string; employee_count: number }[]>`
         SELECT * FROM humora_app.platform_employee_counts()
@@ -466,6 +495,7 @@ export class PlatformAdminService {
     if (!company) {
       throw new Error('Company provisioning returned no result.');
     }
+    await this.invalidatePlatformCache();
 
     let invitationSent = false;
     if (!approveImmediately) {
@@ -506,6 +536,7 @@ export class PlatformAdminService {
     if (!rows[0]) {
       throw new NotFoundException('Company not found.');
     }
+    await this.invalidatePlatformCache();
     return rows[0];
   }
 
@@ -558,6 +589,7 @@ export class PlatformAdminService {
     if (!invitation) {
       throw new NotFoundException('Company not found.');
     }
+    await this.invalidatePlatformCache();
     if (!this.approveImmediately) {
       await this.mail.sendInvitation(
         adminEmail,
@@ -608,6 +640,7 @@ export class PlatformAdminService {
         'No pending Tenant Admin invitation exists for this company.',
       );
     }
+    await this.invalidatePlatformCache();
 
     if (!this.approveImmediately) {
       await this.mail.sendInvitation(

@@ -49,6 +49,44 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async getJson<T>(key: string): Promise<T | undefined> {
+    if (!this.client || this.client.status !== 'ready') return undefined;
+    try {
+      const value = await this.client.get(key);
+      return value === null ? undefined : (JSON.parse(value) as T);
+    } catch (error) {
+      this.logger.debug(
+        { errorName: error instanceof Error ? error.name : 'UnknownError' },
+        'Redis cache read failed; continuing without cached data',
+      );
+      return undefined;
+    }
+  }
+
+  async setJson(key: string, value: unknown, ttlSeconds: number): Promise<void> {
+    if (!this.client || this.client.status !== 'ready') return;
+    try {
+      await this.client.set(key, JSON.stringify(value), 'EX', ttlSeconds);
+    } catch (error) {
+      this.logger.debug(
+        { errorName: error instanceof Error ? error.name : 'UnknownError' },
+        'Redis cache write failed; continuing without cached data',
+      );
+    }
+  }
+
+  async delete(...keys: string[]): Promise<void> {
+    if (!this.client || this.client.status !== 'ready' || !keys.length) return;
+    try {
+      await this.client.del(...keys);
+    } catch (error) {
+      this.logger.debug(
+        { errorName: error instanceof Error ? error.name : 'UnknownError' },
+        'Redis cache invalidation failed; cache entries will expire by TTL',
+      );
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     if (!this.client) return;
     if (this.client.status === 'ready') {

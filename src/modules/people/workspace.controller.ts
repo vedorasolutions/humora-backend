@@ -139,17 +139,11 @@ export class WorkspaceController {
         '/app/attendance?section=policies',
         async () =>
           !!(await tx.attendancePolicy.count({
-            where: { tenantId, effectiveFrom: { lte: scope.today } },
-          })),
-      );
-      await add(
-        'attendance.read',
-        'attendance-review',
-        'Attendance approval hierarchy',
-        '/app/attendance?section=hierarchy',
-        async () =>
-          !!(await tx.attendanceReviewWorkflow.count({
-            where: { tenantId, effectiveFrom: { lte: scope.today } },
+            where: {
+              tenantId,
+              approvalStatus: 'APPROVED',
+              effectiveFrom: { lte: scope.today },
+            },
           })),
       );
       await add(
@@ -205,22 +199,6 @@ export class WorkspaceController {
             where: { tenantId, active: true },
           })),
       );
-      if (scope.has('leave.approve'))
-        await add(
-          'leave.manage',
-          'leave-workflow',
-          'Default leave approval workflow',
-          '/app/approvals?tab=Workflow%20Configuration',
-          async () =>
-            !!(await tx.leaveWorkflow.count({
-              where: {
-                tenantId,
-                active: true,
-                isDefault: true,
-                kind: 'Application',
-              },
-            })),
-        );
       if (scope.has('payroll.read'))
         await add(
           'payroll.configure',

@@ -14,6 +14,8 @@ export class AuthDatabaseService
 
   constructor(config: ConfigService<EnvironmentVariables, true>) {
     const pool = new Pool({
+      // Prisma's PostgreSQL adapter expects timestamp results in UTC.
+      options: '-c timezone=UTC',
       connectionString: config.get('AUTH_DATABASE_URL', { infer: true }),
       max: 5,
       connectionTimeoutMillis:

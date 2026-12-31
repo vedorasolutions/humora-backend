@@ -7,6 +7,9 @@ import {
 } from '../../../test/attendance-cases.js';
 import {
   calculateDay,
+  weeklyOffFor,
+  applyException,
+  exceptionPeriodStart,
   overlapsWorkDate,
   parsePunch,
   shiftWindow,
@@ -323,4 +326,106 @@ describe('attendance catalogue calculations', () => {
     ).toThrow();
     expect(validatePolicy(attendanceConfig)).toEqual(attendanceConfig);
   });
+});
+
+it('applies the chosen calculation basis to multiple punch intervals', () => {
+  const punches = [
+    punch('IN', '2026-12-01T22:00:00+05:30'),
+    punch('OUT', '2026-12-02T01:00:00+05:30'),
+    punch('IN', '2026-12-02T02:00:00+05:30'),
+    punch('OUT', '2026-12-02T06:00:00+05:30'),
+  ];
+  const total = calculateDay(
+    {
+      ...attendanceConfig,
+      calculationBasis: 'TOTAL_WORKING_HOURS',
+      breakMode: 'NONE',
+    },
+    shift,
+    workDate,
+    punches,
+    work,
+    false,
+    formulas,
+  );
+  const span = calculateDay(
+    {
+      ...attendanceConfig,
+      calculationBasis: 'FIRST_IN_LAST_OUT',
+      breakMode: 'NONE',
+    },
+    shift,
+    workDate,
+    punches,
+    work,
+    false,
+    formulas,
+  );
+  expect(total.result.netWorkedMinutes).toBe('420.00');
+  expect(span.result.netWorkedMinutes).toBe('480.00');
+});
+
+it('supports rotational weekly offs and independent threshold actions', () => {
+  expect(
+    weeklyOffFor(
+      {
+        type: 'ROTATIONAL',
+        days: [],
+        cycleLength: 4,
+        cycleDays: [4],
+        anchor: '2026-12-01',
+      },
+      new Date('2026-12-04'),
+      [],
+    ),
+  ).toBe(true);
+  expect(
+    weeklyOffFor(
+      {
+        type: 'ROTATIONAL',
+        days: [],
+        cycleLength: 4,
+        cycleDays: [4],
+        anchor: '2026-12-01',
+      },
+      new Date('2026-12-05'),
+      [],
+    ),
+  ).toBe(false);
+  expect(
+    weeklyOffFor({ type: 'NONE', days: [] }, new Date('2026-12-05'), [6]),
+  ).toBe(false);
+  const { result } = calculateDay(
+    attendanceConfig,
+    shift,
+    workDate,
+    full,
+    work,
+    false,
+    formulas,
+  );
+  const rule = {
+    type: 'LATE',
+    markAfterMinutes: 1,
+    period: 'MONTHLY',
+    thresholds: [{ minMarks: 2, action: 'HALF_DAY' }],
+  } as const;
+  applyException(
+    { ...rule, thresholds: [...rule.thresholds] },
+    result,
+    1,
+    false,
+  );
+  expect(result).toMatchObject({
+    status: 'HALF_DAY',
+    presentFraction: '0.50',
+    absentFraction: '0.50',
+    exceptionMarks: [{ type: 'LATE', count: 2, action: 'HALF_DAY' }],
+  });
+  expect(
+    exceptionPeriodStart(
+      { ...rule, thresholds: [...rule.thresholds] },
+      workDate,
+    ),
+  ).toEqual(workDate);
 });

@@ -15,6 +15,7 @@ import {
   check,
 } from '../people/access.js';
 import { calendar } from '../people/portal.service.js';
+import { directory } from '../people/workflow.js';
 import { FormulaService } from '../formulas/formulas.module.js';
 import { Decimal } from '../formulas/engine.js';
 import {
@@ -22,6 +23,10 @@ import {
   overlapsWorkDate,
   summarizeMonth,
   validatePolicy,
+  weeklyOffFor,
+  exceptionPeriodStart,
+  exceptionMarked,
+  applyException,
   validateShift,
   policyInputs,
   specs,
@@ -43,7 +48,11 @@ import {
 } from './attendance-math.js';
 
 export type PolicyBody = {
-  code: string;
+  code?: string;
+  policyNumber?: string;
+  ruleId?: string;
+  shiftGroupId?: string;
+  approvalStages?: { primary: string; fallback?: string }[];
   name: string;
   effectiveFrom: string;
   config: PolicyConfig;
@@ -52,7 +61,7 @@ export type PolicyBody = {
 export type AssignmentBody = {
   employeeId: string;
   policyId: string;
-  shiftId: string;
+  shiftId?: string;
   effectiveFrom: string;
 };
 type PunchRow = {
@@ -112,6 +121,13 @@ function employment(employee: Employee, workDate: Date) {
   return (
     workDate >= employee.joiningDate &&
     (!employee.lastWorkingDate || workDate <= employee.lastWorkingDate)
+  );
+}
+function policyAppliesOn(value: unknown, date: Date) {
+  const config = validatePolicy(value);
+  return (
+    config.enabled !== false &&
+    (!config.effectiveTo || date <= day(config.effectiveTo))
   );
 }
 function scoped(scope: Scope) {
@@ -224,10 +240,6 @@ export class AttendanceService {
       false,
       async (tx, scope) => {
         const tenantId = actor.tenantId;
-        const policies = await tx.attendancePolicy.findMany({
-          where: { tenantId },
-          orderBy: [{ code: 'asc' }, { version: 'desc' }],
-        });
         const employees = await tx.employee.findMany({
           where: scope.people,
           select: {
@@ -281,8 +293,52 @@ export class AttendanceService {
           where: { tenantId, employee: scope.people },
           orderBy: { createdAt: 'desc' },
         });
+        const masters =
+          scope.branches === undefined
+            ? {
+                branchIds: await tx.branch.findMany({
+                  where: { tenantId, status: 'ACTIVE' },
+                  select: { id: true, name: true },
+                }),
+                categoryIds: await tx.employmentType.findMany({
+                  where: { tenantId, active: true },
+                  select: { id: true, name: true },
+                }),
+                departmentIds: await tx.department.findMany({
+                  where: { tenantId, active: true },
+                  select: { id: true, name: true },
+                }),
+                designationIds: await tx.designation.findMany({
+                  where: { tenantId, active: true },
+                  select: { id: true, name: true },
+                }),
+                gradeIds: await tx.grade.findMany({
+                  where: { tenantId, active: true },
+                  select: { id: true, name: true },
+                }),
+              }
+            : undefined;
         return {
-          policies,
+          masters,
+          shiftGroups: await tx.shiftGroup.findMany({
+            where: { tenantId },
+            include: { mappings: true },
+            orderBy: [{ code: 'asc' }, { version: 'desc' }],
+          }),
+          ruleMasters: await tx.attendanceRuleMaster.findMany({
+            where: { tenantId },
+            orderBy: [{ code: 'asc' }, { version: 'desc' }],
+          }),
+          approvalOptions:
+            scope.branches === undefined && scope.has('attendance.manage')
+              ? (await directory(tx, scope, 'tenant.attendance.approve'))
+                  .options
+              : [],
+          policies: await tx.attendancePolicy.findMany({
+            where: { tenantId },
+            include: { approvalRoutes: true },
+            orderBy: [{ code: 'asc' }, { version: 'desc' }],
+          }),
           employees,
           assignments,
           shifts,
@@ -296,6 +352,203 @@ export class AttendanceService {
       },
     );
   }
+  createShiftGroup(actor: Actor, body: Record<string, unknown>) {
+    return this.access.run(
+      actor,
+      'attendance.manage',
+      true,
+      async (tx, scope) => {
+        scoped(scope);
+        const tenantId = actor.tenantId,
+          groupCode = code(body.code),
+          effectiveFrom = day(body.effectiveFrom);
+        const ids = (value: unknown) => {
+          check(
+            Array.isArray(value) && value.length > 0 && value.length <= 500,
+            'Select group members',
+          );
+          const result = value.map((id) => uuid(String(id)));
+          check(
+            new Set(result).size === result.length,
+            'Duplicate group member',
+          );
+          return result;
+        };
+        const branchIds = ids(body.branchIds),
+          shiftIds = ids(body.shiftIds),
+          defaultShiftId = uuid(String(body.defaultShiftId));
+        check(
+          shiftIds.includes(defaultShiftId),
+          'Default shift must belong to group',
+        );
+        check(
+          (await tx.branch.count({
+            where: { tenantId, status: 'ACTIVE', id: { in: branchIds } },
+          })) === branchIds.length &&
+            (await tx.shift.count({
+              where: { tenantId, active: true, id: { in: shiftIds } },
+            })) === shiftIds.length,
+          'Choose active company branches and shifts',
+        );
+        check(typeof body.active === 'boolean', 'Enabled status required');
+        const previous = await tx.shiftGroup.findFirst({
+          where: { tenantId, code: groupCode },
+          orderBy: { version: 'desc' },
+        });
+        check(
+          !previous ||
+            (previous.effectiveFrom < effectiveFrom &&
+              previous.approvalStatus !== 'PENDING'),
+          'Decide previous group and select a later date',
+        );
+        const row = await tx.shiftGroup.create({
+          data: {
+            tenantId,
+            code: groupCode,
+            name: label(body.name, 'Group name'),
+            version: (previous?.version ?? 0) + 1,
+            effectiveFrom,
+            description:
+              typeof body.description === 'string'
+                ? body.description.slice(0, 1000)
+                : '',
+            active: body.active,
+            branchIds,
+            defaultShiftId,
+            createdBy: actor.userId,
+          },
+        });
+        await tx.shiftGroupMapping.createMany({
+          data: shiftIds.map((shiftId) => ({
+            tenantId,
+            groupId: row.id,
+            shiftId,
+          })),
+        });
+        await this.audit(
+          tx,
+          actor,
+          'shift_group.create',
+          'shift_group',
+          row.id,
+        );
+        return row;
+      },
+    );
+  }
+  decideShiftGroup(actor: Actor, id: string, approved: boolean) {
+    return this.access.run(
+      actor,
+      'attendance.approve',
+      true,
+      async (tx, scope) => {
+        scoped(scope);
+        const where = {
+          tenantId_id: { tenantId: actor.tenantId, id: uuid(id) },
+        };
+        const row = await tx.shiftGroup.findUniqueOrThrow({ where });
+        check(row.approvalStatus === 'PENDING', 'Group already decided');
+        if (row.createdBy === actor.userId)
+          throw new ForbiddenException('Independent approver required');
+        const result = await tx.shiftGroup.update({
+          where,
+          data: {
+            approvalStatus: approved ? 'APPROVED' : 'REJECTED',
+            approvedBy: actor.userId,
+            approvedAt: new Date(),
+          },
+        });
+        await this.audit(
+          tx,
+          actor,
+          approved ? 'shift_group.approve' : 'shift_group.reject',
+          'shift_group',
+          row.id,
+        );
+        return result;
+      },
+    );
+  }
+  createRule(actor: Actor, body: PolicyBody) {
+    return this.access.run(
+      actor,
+      'attendance.manage',
+      true,
+      async (tx, scope) => {
+        scoped(scope);
+        const tenantId = actor.tenantId,
+          ruleCode = code(body.code),
+          effectiveFrom = day(body.effectiveFrom);
+        const config = validatePolicy(body.config);
+        check(
+          !config.scope &&
+            !config.shiftStartTime &&
+            !config.shiftEndTime &&
+            !config.effectiveTo,
+          'Rule configuration cannot contain policy scope or shift overrides',
+        );
+        const previous = await tx.attendanceRuleMaster.findFirst({
+          where: { tenantId, code: ruleCode },
+          orderBy: { version: 'desc' },
+        });
+        check(
+          !previous ||
+            (previous.effectiveFrom < effectiveFrom &&
+              previous.approvalStatus !== 'PENDING'),
+          'Decide previous rule and choose a later effective date',
+        );
+        const row = await tx.attendanceRuleMaster.create({
+          data: {
+            tenantId,
+            code: ruleCode,
+            name: label(body.name, 'Rule name'),
+            version: (previous?.version ?? 0) + 1,
+            effectiveFrom,
+            config: json(config),
+            createdBy: actor.userId,
+          },
+        });
+        await this.audit(tx, actor, 'rule.create', 'attendance_rule', row.id);
+        return row;
+      },
+    );
+  }
+  decideRule(actor: Actor, id: string, approved: boolean) {
+    return this.access.run(
+      actor,
+      'attendance.approve',
+      true,
+      async (tx, scope) => {
+        scoped(scope);
+        const where = {
+          tenantId_id: { tenantId: actor.tenantId, id: uuid(id) },
+        };
+        const row = await tx.attendanceRuleMaster.findUniqueOrThrow({ where });
+        check(
+          row.approvalStatus === 'PENDING',
+          'Rule has already been decided',
+        );
+        if (row.createdBy === actor.userId)
+          throw new ForbiddenException('Independent approver required');
+        const result = await tx.attendanceRuleMaster.update({
+          where,
+          data: {
+            approvalStatus: approved ? 'APPROVED' : 'REJECTED',
+            approvedBy: actor.userId,
+            approvedAt: new Date(),
+          },
+        });
+        await this.audit(
+          tx,
+          actor,
+          approved ? 'rule.approve' : 'rule.reject',
+          'attendance_rule',
+          row.id,
+        );
+        return result;
+      },
+    );
+  }
   createPolicy(actor: Actor, body: PolicyBody) {
     return this.access.run(
       actor,
@@ -306,9 +559,87 @@ export class AttendanceService {
         check(isRecord(body), 'Policy required');
         const tenantId = actor.tenantId,
           effectiveFrom = day(body.effectiveFrom),
-          config = validatePolicy(body.config),
-          policyCode = code(body.code);
+          policyCode = body.code
+            ? code(body.code)
+            : 'ATT_' + randomUUID().replaceAll('-', '').toUpperCase();
+        const source = body.ruleId
+          ? await tx.attendanceRuleMaster.findFirst({
+              where: {
+                tenantId,
+                id: uuid(body.ruleId),
+                approvalStatus: 'APPROVED',
+                effectiveFrom: { lte: effectiveFrom },
+              },
+            })
+          : null;
+        if (body.ruleId)
+          check(
+            source && validatePolicy(source.config).enabled !== false,
+            'Select an approved effective attendance rule',
+          );
+        check(
+          isRecord(body.config),
+          'Attendance policy configuration required',
+        );
+        const rule = source ? validatePolicy(source.config) : null;
+        if (rule) delete rule.enabled;
+        const config = validatePolicy(
+          rule ? { ...body.config, ...rule } : body.config,
+        );
+        const shiftGroup = body.shiftGroupId
+          ? await tx.shiftGroup.findFirst({
+              where: {
+                tenantId,
+                id: uuid(body.shiftGroupId),
+                active: true,
+                approvalStatus: 'APPROVED',
+                effectiveFrom: { lte: effectiveFrom },
+              },
+            })
+          : null;
+        if (body.shiftGroupId)
+          check(shiftGroup, 'Select an approved effective shift group');
         const name = label(body.name, 'Policy name');
+        if (config.effectiveTo)
+          check(
+            day(config.effectiveTo) >= effectiveFrom,
+            'End date precedes start date',
+          );
+        if (config.scope) {
+          const ids = config.scope;
+          for (const values of Object.values(ids)) values.forEach(uuid);
+          const counts = [
+            await tx.branch.count({
+              where: { tenantId, status: 'ACTIVE', id: { in: ids.branchIds } },
+            }),
+            await tx.employmentType.count({
+              where: { tenantId, active: true, id: { in: ids.categoryIds } },
+            }),
+            await tx.department.count({
+              where: { tenantId, active: true, id: { in: ids.departmentIds } },
+            }),
+            await tx.designation.count({
+              where: { tenantId, active: true, id: { in: ids.designationIds } },
+            }),
+            await tx.grade.count({
+              where: { tenantId, active: true, id: { in: ids.gradeIds } },
+            }),
+          ];
+          check(
+            counts.every(
+              (count, index) =>
+                count ===
+                [
+                  ids.branchIds,
+                  ids.categoryIds,
+                  ids.departmentIds,
+                  ids.designationIds,
+                  ids.gradeIds,
+                ][index].length,
+            ),
+            'Select active company master records',
+          );
+        }
         await this.resolveFormulas(
           tx,
           actor,
@@ -321,6 +652,16 @@ export class AttendanceService {
           where: { tenantId, code: policyCode },
           orderBy: { version: 'desc' },
         });
+        const policyNumber = label(
+          body.policyNumber ?? body.code,
+          'Policy number',
+        );
+        if (body.code && !previous)
+          check(false, 'New policy codes are generated automatically');
+        check(
+          !previous || previous.approvalStatus !== 'PENDING',
+          'Decide the pending version first',
+        );
         check(
           !previous || previous.effectiveFrom < effectiveFrom,
           'Effective date must follow previous policy version',
@@ -329,6 +670,9 @@ export class AttendanceService {
           data: {
             tenantId,
             code: policyCode,
+            policyNumber,
+            ruleId: source?.id,
+            shiftGroupId: shiftGroup?.id,
             name,
             version: (previous?.version ?? 0) + 1,
             effectiveFrom,
@@ -337,10 +681,87 @@ export class AttendanceService {
             createdBy: actor.userId,
           },
         });
+        if (body.approvalStages !== undefined) {
+          check(
+            Array.isArray(body.approvalStages) &&
+              body.approvalStages.length >= 1 &&
+              body.approvalStages.length <= 20,
+            'Configure one to twenty approval levels',
+          );
+          const { options } = await directory(
+            tx,
+            scope,
+            'tenant.attendance.approve',
+          );
+          const stages = body.approvalStages.map((stage) => {
+            check(isRecord(stage), 'Invalid approval level');
+            const primary = label(stage.primary, 'Primary approver', 256);
+            const fallback =
+              typeof stage.fallback === 'string' ? stage.fallback : '';
+            check(
+              options.some((option) => option.id === primary) &&
+                (!fallback ||
+                  options.some((option) => option.id === fallback)) &&
+                primary !== fallback,
+              'Choose distinct authorized approvers',
+            );
+            return { primary, fallback };
+          });
+          const latest = await tx.attendanceReviewWorkflow.findFirst({
+            where: { tenantId },
+            orderBy: { version: 'desc' },
+          });
+          await tx.attendanceReviewWorkflow.create({
+            data: {
+              tenantId,
+              policyId: row.id,
+              name: row.name,
+              version: (latest?.version ?? 0) + 1,
+              effectiveFrom,
+              stages: json(stages),
+              createdBy: actor.userId,
+            },
+          });
+        }
         await this.audit(
           tx,
           actor,
           'policy.create',
+          'attendance_policy',
+          row.id,
+        );
+        return row;
+      },
+    );
+  }
+  decidePolicy(actor: Actor, id: string, approved: boolean) {
+    return this.access.run(
+      actor,
+      'attendance.approve',
+      true,
+      async (tx, scope) => {
+        scoped(scope);
+        const policy = await tx.attendancePolicy.findFirstOrThrow({
+          where: { tenantId: actor.tenantId, id: uuid(id) },
+        });
+        check(
+          policy.approvalStatus === 'PENDING',
+          'Policy has already been decided',
+        );
+        if (policy.createdBy === actor.userId)
+          throw new ForbiddenException('Independent approver required');
+        const row = await tx.attendancePolicy.update({
+          where: { tenantId_id: { tenantId: actor.tenantId, id: policy.id } },
+          data: {
+            approvalStatus: approved ? 'APPROVED' : 'REJECTED',
+            approvedBy: actor.userId,
+            approvedAt: new Date(),
+          },
+        });
+        await this.audit(
+          tx,
+          actor,
+          approved ? 'policy.approve' : 'policy.reject',
           'attendance_policy',
           row.id,
         );
@@ -367,6 +788,7 @@ export class AttendanceService {
           where: {
             tenantId,
             id: uuid(body.policyId),
+            approvalStatus: 'APPROVED',
             effectiveFrom: { lte: effectiveFrom },
           },
         });
@@ -376,13 +798,28 @@ export class AttendanceService {
           where: {
             tenantId,
             code: policy.code,
+            approvalStatus: 'APPROVED',
             effectiveFrom: { lte: effectiveFrom },
           },
           orderBy: { effectiveFrom: 'desc' },
         });
         check(latest?.id === policy.id, 'Select effective policy version');
+        const group = policy.shiftGroupId
+          ? await tx.shiftGroup.findFirst({
+              where: { tenantId, id: policy.shiftGroupId },
+              include: { mappings: true },
+            })
+          : null;
+        const shiftId = body.shiftId ?? group?.defaultShiftId;
+        check(shiftId, 'Select a shift');
+        if (group)
+          check(
+            group.branchIds.includes(employee.branchId) &&
+              group.mappings.some((mapping) => mapping.shiftId === shiftId),
+            'Shift or branch outside policy shift group',
+          );
         const shift = await tx.shift.findFirst({
-          where: { tenantId, id: uuid(body.shiftId), active: true },
+          where: { tenantId, id: uuid(shiftId), active: true },
         });
         if (!shift) throw new NotFoundException('Active shift not found');
         const branch = await tx.branch.findFirstOrThrow({
@@ -392,15 +829,40 @@ export class AttendanceService {
         const timeZone =
           (await tx.tenantProfile.findUnique({ where: { tenantId } }))
             ?.timeZone ?? 'UTC';
+        const policyConfig = validatePolicy(policy.config);
+        check(
+          policyConfig.enabled !== false &&
+            (!policyConfig.effectiveTo ||
+              effectiveFrom <= day(policyConfig.effectiveTo)),
+          'Policy is not enabled on this date',
+        );
+        if (policyConfig.scope) {
+          const ids = policyConfig.scope;
+          check(
+            ids.branchIds.includes(employee.branchId) &&
+              !!employee.employmentTypeId &&
+              ids.categoryIds.includes(employee.employmentTypeId) &&
+              (!ids.departmentIds.length ||
+                (!!employee.departmentId &&
+                  ids.departmentIds.includes(employee.departmentId))) &&
+              (!ids.designationIds.length ||
+                (!!employee.designationId &&
+                  ids.designationIds.includes(employee.designationId))) &&
+              (!ids.gradeIds.length ||
+                (!!employee.gradeId &&
+                  ids.gradeIds.includes(employee.gradeId))),
+            'Employee is outside policy scope',
+          );
+        }
         const snapshot: ShiftSnapshot = {
-          startTime: shift.startTime,
-          endTime: shift.endTime,
+          startTime: policyConfig.shiftStartTime ?? shift.startTime,
+          endTime: policyConfig.shiftEndTime ?? shift.endTime,
           timeZone,
           branchId: branch.id,
           branchName: branch.name,
           shiftName: shift.name,
         };
-        validateShift(validatePolicy(policy.config), snapshot);
+        validateShift(policyConfig, snapshot);
         shiftWindow(effectiveFrom, snapshot);
         const previous = await tx.attendanceAssignment.findFirst({
           where: { tenantId, employeeId: employee.id },
@@ -434,17 +896,21 @@ export class AttendanceService {
       },
     );
   }
-  private assignment(
+  private async assignment(
     tx: Tx,
     tenantId: string,
     employeeId: string,
     workDate: Date,
   ) {
-    return tx.attendanceAssignment.findFirst({
+    const assignment = await tx.attendanceAssignment.findFirst({
       where: { tenantId, employeeId, effectiveFrom: { lte: workDate } },
       orderBy: { effectiveFrom: 'desc' },
       include: { policy: true },
     });
+    if (!assignment) return null;
+    return policyAppliesOn(assignment.policy.config, workDate)
+      ? assignment
+      : null;
   }
   private checkDate(scope: Scope, employee: Employee, workDate: Date) {
     check(workDate <= scope.today, 'Attendance date cannot be in the future');
@@ -529,13 +995,22 @@ export class AttendanceService {
             check(assignment, 'No effective attendance assignment');
             assignments.set(key, assignment);
           }
+          const policyConfig = validatePolicy(assignment.policy.config);
+          const scheduledWindow = shiftWindow(
+            workDate,
+            assignment.shiftSnapshot as unknown as ShiftSnapshot,
+          );
           checkWindow(
             punch,
-            shiftWindow(
-              workDate,
-              assignment.shiftSnapshot as unknown as ShiftSnapshot,
-            ),
-            validatePolicy(assignment.policy.config),
+            {
+              start:
+                scheduledWindow.start -
+                (policyConfig.flexibleStartWindow?.beforeMinutes ?? 0) * 60000,
+              end:
+                scheduledWindow.end +
+                (policyConfig.flexibleStartWindow?.afterMinutes ?? 0) * 60000,
+            },
+            policyConfig,
           );
           const instantKey = employeeId + ':' + punch.occurredAt,
             prior = rows.get(instantKey);
@@ -677,10 +1152,11 @@ export class AttendanceService {
     workDate: Date,
     shift: ShiftSnapshot,
     cache: Map<string, Calendar>,
+    config: PolicyConfig,
   ) {
     const c = await this.calendarFor(tx, scope, shift, cache);
     const holidays = c.holidays.filter((h) => +h.date === +workDate);
-    const weeklyOff = c.days.includes(workDate.getUTCDay() || 7);
+    const weeklyOff = weeklyOffFor(config.weeklyOffPattern, workDate, c.days);
     const slots = await tx.leaveSlot.findMany({
       where: {
         tenantId: scope.tenantId,
@@ -821,6 +1297,7 @@ export class AttendanceService {
       workDate,
       shift,
       calendarCache,
+      config,
     );
     const formulas = await this.formulas(
       tx,
@@ -846,6 +1323,30 @@ export class AttendanceService {
       formulas,
       conflictingDates,
     );
+    for (const rule of config.exceptions ?? []) {
+      const rangeStart = exceptionPeriodStart(rule, workDate);
+      const prior =
+        rangeStart < workDate
+          ? await tx.attendanceDaily.findMany({
+              where: {
+                tenantId,
+                employeeId,
+                workDate: { gte: rangeStart, lt: workDate },
+                assignment: { policyId: assignment.policyId },
+              },
+              orderBy: [{ workDate: 'asc' }, { revision: 'desc' }],
+              select: { workDate: true, result: true },
+            })
+          : [];
+      const latest = new Map<string, DailyResult>();
+      for (const row of prior)
+        if (!latest.has(iso(row.workDate)))
+          latest.set(iso(row.workDate), row.result as unknown as DailyResult);
+      const marks = [...latest.values()].filter((result) =>
+        exceptionMarked(rule, result),
+      ).length;
+      applyException(rule, calculated.result, marks, !!correction);
+    }
     return {
       assignmentId: assignment.id,
       correctionId: correction?.id ?? null,
@@ -1065,7 +1566,11 @@ export class AttendanceService {
             employeeId: { in: employees.map((e) => e.id) },
             effectiveFrom: { lte: days[days.length - 1] },
           },
-          select: { employeeId: true, effectiveFrom: true },
+          select: {
+            employeeId: true,
+            effectiveFrom: true,
+            policy: { select: { config: true } },
+          },
           orderBy: { effectiveFrom: 'desc' },
         });
         const frozen = await tx.attendanceMonthReview.findMany({
@@ -1092,9 +1597,14 @@ export class AttendanceService {
               employeeCode: e.code,
               employeeName: [e.firstName, e.lastName].filter(Boolean).join(' '),
               workDate: iso(d),
-              assigned: assignments.some(
-                (a) => a.employeeId === e.id && a.effectiveFrom <= d,
-              ),
+              assigned: (() => {
+                const assignment = assignments.find(
+                  (a) => a.employeeId === e.id && a.effectiveFrom <= d,
+                );
+                return (
+                  !!assignment && policyAppliesOn(assignment.policy.config, d)
+                );
+              })(),
               record: latest.get(e.id + ':' + iso(d)) ?? null,
               periodStatus:
                 frozen.find(
@@ -1210,6 +1720,7 @@ export class AttendanceService {
       workDate,
       shift,
       new Map(),
+      config,
     );
     const formulas = await this.formulas(
       tx,
@@ -1455,7 +1966,7 @@ export class AttendanceService {
           revisionId: row.id,
           verified,
         });
-      } else if (assignment) {
+      } else if (assignment && policyAppliesOn(assignment.policy.config, d)) {
         const c = await this.calendarFor(
           tx,
           scope,
@@ -1465,8 +1976,11 @@ export class AttendanceService {
         summaryDays.push({
           date: iso(d),
           scheduledWorking:
-            !c.days.includes(d.getUTCDay() || 7) &&
-            !c.holidays.some((h) => +h.date === +d),
+            !weeklyOffFor(
+              validatePolicy(assignment.policy.config).weeklyOffPattern,
+              d,
+              c.days,
+            ) && !c.holidays.some((h) => +h.date === +d),
           result: null,
         });
       } else

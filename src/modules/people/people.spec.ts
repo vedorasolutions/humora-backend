@@ -31,7 +31,7 @@ it('rejects unknown identifiers and invalid dates', () => {
     parseEmployee(
       JSON.stringify({
         firstName: 'Lee',
-        mobile: '123456789',
+        mobile: '1234567890',
         aadhaar: 'unwanted',
       }),
     ),
@@ -44,7 +44,7 @@ it('disallows notice before activation and rehire after separation', () => {
   transition('Notice Period', 'Active');
 });
 it('validates employee login passwords without trimming or exposing them as profile fields', () => {
-  const payload = { firstName: 'Lee', mobile: '123456789' };
+  const payload = { firstName: 'Lee', mobile: '1234567890' };
   expect(
     parseEmployee(JSON.stringify({ ...payload, password: ' valid123 ' }))
       .password,
@@ -87,4 +87,45 @@ it('checks extensions, size, MIME, signatures and photo restrictions', () => {
       true,
     ),
   ).toThrow();
+});
+
+it('requires exactly ten mobile digits without a country code', () => {
+  const payload = { firstName: 'Lee', mobile: '9876543210' };
+  expect(parseEmployee(JSON.stringify(payload)).mobile).toBe(payload.mobile);
+  for (const mobile of [
+    '987654321',
+    '98765432100',
+    '+919876543210',
+    '98765 43210',
+    '987654321a',
+  ]) {
+    expect(() => parseEmployee(JSON.stringify({ ...payload, mobile }))).toThrow(
+      'Enter exactly 10 digits',
+    );
+  }
+});
+
+it('validates and preserves multiple telephone numbers independently of the mobile number', () => {
+  const payload = { firstName: 'Lee', mobile: '9876543210' };
+  const numbers = ['01123456789', '+912223456789'];
+  expect(
+    parseEmployee(
+      JSON.stringify({ ...payload, telephoneNumbers: JSON.stringify(numbers) }),
+    ).telephoneNumbers,
+  ).toBe(JSON.stringify(numbers));
+  expect(
+    parseEmployee(JSON.stringify({ ...payload, telephoneNumbers: '[]' }))
+      .telephoneNumbers,
+  ).toBeUndefined();
+  for (const telephoneNumbers of [
+    'not json',
+    JSON.stringify(['123']),
+    JSON.stringify(['01234ABCDE']),
+    JSON.stringify(['1234567890123456']),
+    JSON.stringify([12345678]),
+  ]) {
+    expect(() =>
+      parseEmployee(JSON.stringify({ ...payload, telephoneNumbers })),
+    ).toThrow(/telephone number/i);
+  }
 });

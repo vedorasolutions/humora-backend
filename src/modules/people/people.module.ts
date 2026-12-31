@@ -97,7 +97,7 @@ class EmployeesController {
   async csv(@Principal() p: Actor) {
     const rows = await this.service.list(p, true);
     const body = [
-      'Code,First name,Last name,Branch,Department,Designation,Employment type,Manager,Joining,Status',
+      'Code,First name,Last name,Branch,Department,Designation,Telephone,Country,Employment type,Manager,Joining,Status',
       ...rows.map((r) =>
         [
           r.code,
@@ -106,6 +106,8 @@ class EmployeesController {
           r.branch.name,
           r.department?.name,
           r.designation?.name,
+          r.telephoneNumbers.join('; '),
+          r.country?.name,
           r.employmentType?.name,
           r.manager?.code,
           r.joiningDate.toISOString().slice(0, 10),

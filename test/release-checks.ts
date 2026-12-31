@@ -141,6 +141,26 @@ export async function verifyRelease(
         description: '',
       }).expect(201)
     ).body.id;
+    const targetTypeId = (
+      await post(hr, 'leave/types', {
+        name: 'Converted leave',
+        code: 'CONV',
+        paid: true,
+        active: true,
+        allocated: true,
+        description: '',
+      }).expect(201)
+    ).body.id as string;
+    const earnedTypeId = (
+      await post(hr, 'leave/types', {
+        name: 'Earned service leave',
+        code: 'ESL',
+        paid: true,
+        active: true,
+        allocated: true,
+        description: '',
+      }).expect(201)
+    ).body.id as string;
     const rule = {
       typeId,
       annual: '12',
@@ -159,8 +179,37 @@ export async function verifyRelease(
     };
     const policy = await manage('leave/policies', {
       name: 'Regular',
-      rules: [rule],
+      rules: [
+        {
+          ...rule,
+          conversionTargetId: targetTypeId,
+          conversionSourceQuantity: '2',
+          conversionTargetQuantity: '1',
+          conversionMaximum: '4',
+          conversionEmployeeAllowed: true,
+          conversionHrAllowed: true,
+          conversionApproval: [{ primary: 'HR role' }],
+        },
+        { ...rule, typeId: targetTypeId, annual: '0', frequency: 'Manual' },
+        {
+          ...rule,
+          typeId: earnedTypeId,
+          annual: '4',
+          frequency: 'Service duration',
+          earningThreshold: '3',
+          earningQuantity: '1',
+          proportional: false,
+          includeHoliday: false,
+          includeWeeklyOff: false,
+          accrualApproval: [{ primary: 'HR role' }],
+        },
+      ],
     }).expect(201);
+    await post(
+      admin,
+      'leave/policies/' + policy.body.id + '/approve',
+      {},
+    ).expect(201);
     await post(hr, 'leave/assignments', {
       month: 1,
       policyId: policy.body.id,
@@ -177,11 +226,19 @@ export async function verifyRelease(
         .body as {
         today: string;
         employees: {
-          balances: { reserved: string; used: string; available: string }[];
+          balances: {
+            type: { id: string };
+            reserved: string;
+            used: string;
+            available: string;
+          }[];
         }[];
         applications: { status: string }[];
       };
-    const balance = async () => (await self()).employees[0].balances[0];
+    const balance = async () =>
+      (await self()).employees[0].balances.find(
+        (row) => row.type.id === typeId,
+      )!;
     const today = (await self()).today.slice(0, 10);
     const submit = async () =>
       (
@@ -212,6 +269,30 @@ export async function verifyRelease(
         count: number;
       };
     expect((await balance()).available).toBe('12');
+    expect(
+      (await self()).employees[0].balances.find(
+        (row) => row.type.id === earnedTypeId,
+      )?.available,
+    ).toBe('0');
+    const accrual = (
+      await get(emp, 'leave/accrual-requests').expect(200)
+    ).body.find(
+      (row: { type: { id: string } }) => row.type.id === earnedTypeId,
+    );
+    expect(accrual.status).toBe('Pending');
+    await post(emp, 'leave/accrual-requests/' + accrual.id + '/decision', {
+      action: 'Approve',
+      stage: 0,
+    }).expect(403);
+    await post(hr, 'leave/accrual-requests/' + accrual.id + '/decision', {
+      action: 'Approve',
+      stage: 0,
+    }).expect(201);
+    expect(
+      (await self()).employees[0].balances.find(
+        (row) => row.type.id === earnedTypeId,
+      )?.available,
+    ).toBe('4');
     const app = await submit();
     expect((await balance()).reserved).toBe('1');
     expect((await report('pending')).count).toBe(1);
@@ -280,6 +361,29 @@ export async function verifyRelease(
       .set(headers)
       .expect(201);
     expect((await balance()).reserved).toBe('0');
+    const conversion = (
+      await post(emp, 'leave/conversions', {
+        sourceTypeId: typeId,
+        amount: '2',
+        reason: 'Convert balance',
+      }).expect(201)
+    ).body;
+    expect((await balance()).available).toBe('10');
+    await post(emp, 'leave/conversions/' + conversion.id + '/decision', {
+      action: 'Approve',
+      stage: 0,
+    }).expect(403);
+    await post(hr, 'leave/conversions/' + conversion.id + '/decision', {
+      action: 'Approve',
+      stage: 0,
+    }).expect(201);
+    expect((await balance()).reserved).toBe('0');
+    expect((await balance()).available).toBe('10');
+    expect(
+      (await self()).employees[0].balances.find(
+        (row) => row.type.id === targetTypeId,
+      )?.available,
+    ).toBe('1');
     // Change the same reviewer to branch-only HR and recheck both report paths.
     const outside = await manage('tenant-admin/branches', {
       name: 'Satellite',
@@ -334,6 +438,10 @@ export async function verifyRelease(
       'leave_event',
       'leave_slot',
       'leave_entry',
+      'leave_accrual_event',
+      'leave_accrual_request',
+      'leave_conversion_event',
+      'leave_conversion',
       'leave_application',
       'leave_assignment',
       'leave_config',

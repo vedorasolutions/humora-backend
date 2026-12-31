@@ -27,11 +27,15 @@ import {
   privateKeys,
   profileKeys,
   seal,
+  telephoneNumbers,
   unseal,
   type Fields,
   type StatusDto,
 } from './employee.dto.js';
-import { employeeLookups } from '../organization/employee-lookups.js';
+import {
+  employeeLookups,
+  type Lookup,
+} from '../organization/employee-lookups.js';
 import { Storage, type Upload } from './storage.js';
 import {
   allocateCode,
@@ -58,16 +62,21 @@ const directory = {
   joiningDate: true,
   status: true,
   photoId: true,
+  profile: true,
   manager: { select: { ...identity, branchId: true } },
 };
 function visible(
   row: Prisma.EmployeeGetPayload<{ select: typeof directory }>,
   scope: Scope,
+  countries: Lookup[],
 ) {
-  const { photoId, manager, ...rest } = row;
+  const { photoId, manager, profile, ...rest } = row;
+  const fields = profile as Fields;
   return {
     ...rest,
     photo: !!photoId,
+    telephoneNumbers: telephoneNumbers(fields.telephoneNumbers),
+    country: countries.find((country) => country.id === fields.countryId),
     manager:
       manager && (!scope.branches || scope.branches.includes(manager.branchId))
         ? manager
@@ -124,7 +133,8 @@ export class EmployeesService {
         select: directory,
         orderBy: { firstName: 'asc' },
       });
-      return rows.map((row) => visible(row, s));
+      const countries = await employeeLookups(tx, p.tenantId, 'countries');
+      return rows.map((row) => visible(row, s, countries));
     });
   }
   formSettings(p: Actor) {
@@ -171,8 +181,14 @@ export class EmployeesService {
         employeeLookups(tx, p.tenantId, 'qualifications'),
         employeeLookups(tx, p.tenantId, 'separation-types'),
         employeeLookups(tx, p.tenantId, 'bank-branches'),
+        employeeLookups(tx, p.tenantId, 'countries'),
+        employeeLookups(tx, p.tenantId, 'states'),
+        employeeLookups(tx, p.tenantId, 'cities'),
       ]);
       return {
+        countryId: lookups[4].filter((row) => row.active),
+        stateId: lookups[5].filter((row) => row.active),
+        cityId: lookups[6].filter((row) => row.active),
         categoryId: lookups[0].filter((row) => row.active),
         qualificationId: lookups[1].filter((row) => row.active),
         separationType: lookups[2].filter((row) => row.active),
@@ -304,25 +320,39 @@ export class EmployeesService {
           })
         : null;
       const profile = row.profile as Fields;
-      const [categories, qualifications, departmentHead, bankBranches] =
-        await Promise.all([
-          employeeLookups(tx, p.tenantId, 'employee-categories'),
-          employeeLookups(tx, p.tenantId, 'qualifications'),
-          row.departmentId
-            ? tx.employee.findFirst({
-                where: { ...s.people, headsDepartmentId: row.departmentId },
-                select: identity,
-              })
-            : null,
-          s.has('employees.private')
-            ? employeeLookups(tx, p.tenantId, 'bank-branches')
-            : Promise.resolve([]),
-        ]);
+      const [
+        categories,
+        qualifications,
+        departmentHead,
+        bankBranches,
+        countries,
+        states,
+        cities,
+      ] = await Promise.all([
+        employeeLookups(tx, p.tenantId, 'employee-categories'),
+        employeeLookups(tx, p.tenantId, 'qualifications'),
+        row.departmentId
+          ? tx.employee.findFirst({
+              where: { ...s.people, headsDepartmentId: row.departmentId },
+              select: identity,
+            })
+          : null,
+        s.has('employees.private')
+          ? employeeLookups(tx, p.tenantId, 'bank-branches')
+          : Promise.resolve([]),
+        employeeLookups(tx, p.tenantId, 'countries'),
+        employeeLookups(tx, p.tenantId, 'states'),
+        employeeLookups(tx, p.tenantId, 'cities'),
+      ]);
       const { bankBranchId, ...publicProfile } = profile;
       return {
         ...rest,
         profile: s.has('employees.private') ? profile : publicProfile,
         departmentHead,
+        country: countries.find((item) => item.id === profile.countryId),
+        state: states.find((item) => item.id === profile.stateId),
+        city: cities.find((item) => item.id === profile.cityId),
+        telephoneNumbers: telephoneNumbers(profile.telephoneNumbers),
         category: categories.find((item) => item.id === profile.categoryId),
         qualification: qualifications.find(
           (item) => item.id === profile.qualificationId,
@@ -441,6 +471,25 @@ export class EmployeesService {
           managerId = old.managerId;
         } else if (managerId) await validateManager(tx, s, id, managerId);
         const oldProfile = (old?.profile ?? {}) as Fields;
+        for (const [field, kind, parentField] of [
+          ['countryId', 'countries', null],
+          ['stateId', 'states', 'countryId'],
+          ['cityId', 'cities', 'stateId'],
+        ] as const) {
+          if (!d[field]) continue;
+          const location = (await employeeLookups(tx, tenantId, kind)).find(
+            (item) => item.id === d[field],
+          );
+          check(
+            location &&
+              (location.active || oldProfile[field] === location.id) &&
+              (!parentField ||
+                (d[parentField] && location.parentId === d[parentField])),
+            'Select a valid ' +
+              field.replace('Id', '') +
+              ' for the employee address.',
+          );
+        }
         if (d.bankBranchId !== undefined) s.need('employees.private');
         if (d.bankBranchId && d.bankBranchId !== 'none') {
           const selectedBranch = (
@@ -495,10 +544,6 @@ export class EmployeesService {
               d.categoryId &&
               d.qualificationId,
             'Department, designation, employment type, category and highest qualification are required to complete employee setup.',
-          );
-          check(
-            d.mobile.startsWith('+') && /^\+\d{7,15}$/.test(d.mobile),
-            'Enter a mobile number with country code.',
           );
         }
         const categories = await employeeLookups(
@@ -822,6 +867,35 @@ export class EmployeesService {
           (await tx.finalizedPayroll.count({ where }))
         )
           throw new ConflictException('Employee has linked payroll records.');
+        const { _count: linked } = await tx.employee.findUniqueOrThrow({
+          where: { tenantId, id },
+          select: {
+            _count: {
+              select: {
+                reports: true,
+                documents: true,
+                salaryAssignments: true,
+                attendanceAssignments: true,
+                attendancePunches: true,
+                attendanceDaily: true,
+                attendanceCorrections: true,
+                attendanceMonthReviews: true,
+                leaveAssignments: true,
+                leaveApplications: true,
+                leaveSlots: true,
+                leaveEntries: true,
+              },
+            },
+          },
+        });
+        if (linked.reports)
+          throw new ConflictException(
+            'Reassign reporting employees before deleting this employee.',
+          );
+        if (Object.values(linked).some((count) => count > 0))
+          throw new ConflictException(
+            'Employee has linked attendance, leave, salary or document records.',
+          );
         if (e.membershipId) await this.revoke(tx, e);
         await tx.employmentEvent.deleteMany({ where });
         await tx.employee.delete({ where: { tenantId, id } });

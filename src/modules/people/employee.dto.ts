@@ -11,7 +11,7 @@ export class StatusDto {
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
 export const profileKeys =
-  'middleName preferredName mobile personalEmail officialEmail alternatePhone birthDate gender maritalStatus bloodGroup nationality workMode probationDate confirmationDate contractStart contractEnd currentAddress permanentAddress emergencyName relationship emergencyPhone emergencyName2 relationship2 emergencyPhone2 education experience categoryId qualificationId institution course specialization passingYear academicScore academicScoreType academicScoreScale previousEmployer experienceLevel experienceYears experienceMonths probationPeriod setupComplete bankBranchId'.split(
+  'middleName preferredName mobile telephoneNumbers countryId stateId cityId postalCode personalEmail officialEmail alternatePhone birthDate gender maritalStatus bloodGroup nationality workMode probationDate confirmationDate contractStart contractEnd currentAddress permanentAddress emergencyName relationship emergencyPhone emergencyName2 relationship2 emergencyPhone2 education experience categoryId qualificationId institution course specialization passingYear academicScore academicScoreType academicScoreScale previousEmployer experienceLevel experienceYears experienceMonths probationPeriod setupComplete bankBranchId'.split(
     ' ',
   );
 export const privateKeys =
@@ -24,6 +24,18 @@ const allowed = new Set([
   ),
 ]);
 export type Fields = Record<string, string>;
+export function telephoneNumbers(value?: string): string[] {
+  if (!value) return [];
+  try {
+    const numbers: unknown = JSON.parse(value);
+    return Array.isArray(numbers)
+      ? numbers.filter((number): number is string => typeof number === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export function parseEmployee(payload: string, current?: Fields) {
   let obj: unknown;
   try {
@@ -42,7 +54,11 @@ export function parseEmployee(payload: string, current?: Fields) {
       Object.keys(obj).every((k) => editable.has(k)),
       'Only personal contact and background fields can be changed.',
     );
-    obj = { ...current, ...obj };
+    obj = {
+      ...current,
+      mobile: current.mobile?.replace(/^\+91(?=[0-9]{10}$)/, ''),
+      ...obj,
+    };
   }
   const data: Fields = {};
   for (const [k, v] of Object.entries(obj as object)) {
@@ -75,29 +91,39 @@ export function parseEmployee(payload: string, current?: Fields) {
         'Enter a valid employee name.',
       );
   }
-  for (const key of [
-    'mobile',
-    'alternatePhone',
-    'emergencyPhone',
-    'emergencyPhone2',
-  ])
+  for (const key of ['alternatePhone', 'emergencyPhone', 'emergencyPhone2'])
     if (data[key])
       check(
         /^\+?[0-9 ()-]{7,22}$/.test(data[key]) &&
           data[key].replace(/\D/g, '').length >= 7,
         'Enter a valid phone number.',
       );
-  if (data.mobile) {
-    const digits = data.mobile.replace(/\D/g, '');
-    const international = data.mobile.startsWith('+');
-    if (international && digits.startsWith('91'))
-      check(digits.length === 12, 'Enter a valid Indian mobile number.');
-    check(digits.length <= 15, 'Enter a valid mobile number.');
-    data.mobile = international
-      ? '+' + digits
-      : digits.length === 10
-        ? '+91' + digits
-        : digits;
+  check(
+    /^[0-9]{10}$/.test(data.mobile),
+    'Enter exactly 10 digits for the mobile number without country code.',
+  );
+  if (data.postalCode)
+    check(
+      data.postalCode.length <= 20,
+      'Postal code must be at most 20 characters.',
+    );
+  if (data.telephoneNumbers) {
+    let numbers: unknown;
+    try {
+      numbers = JSON.parse(data.telephoneNumbers);
+    } catch {
+      check(false, 'Invalid telephone numbers.');
+    }
+    check(
+      Array.isArray(numbers) &&
+        numbers.every(
+          (number: unknown) =>
+            typeof number === 'string' && /^\+?[0-9]{7,15}$/.test(number),
+        ),
+      'Each telephone number must contain 7–15 digits, with an optional leading +.',
+    );
+    if (numbers.length) data.telephoneNumbers = JSON.stringify(numbers);
+    else delete data.telephoneNumbers;
   }
   for (const key of ['personalEmail', 'officialEmail'])
     if (data[key]) {

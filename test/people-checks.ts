@@ -688,6 +688,16 @@ export async function verifyPeople(
       )
       .set('Cookie', cookie)
       .expect(409);
+    const deletedId = concurrent[0].body.id;
+    await api
+      .delete(people + '/' + deletedId)
+      .set('Cookie', cookie)
+      .expect(200);
+    await get(people + '/' + deletedId).expect(404);
+    await api
+      .delete(people + '/' + boss)
+      .set('Cookie', cookie)
+      .expect(409);
   } finally {
     if (previous) process.env.EMPLOYEE_ENCRYPTION_KEY = previous;
     else delete process.env.EMPLOYEE_ENCRYPTION_KEY;

@@ -143,72 +143,77 @@ model Verification {
 }
 
 model Tenant {
-  attendanceVerifications AttendanceVerification[]
+  attendanceVerifications   AttendanceVerification[]
   attendanceReviewWorkflows AttendanceReviewWorkflow[]
-  attendanceMonthReviews AttendanceMonthReview[]
-  attendanceSnapshots AttendanceSnapshot[]
-  attendancePayrollUsages AttendancePayrollUsage[]
-  attendancePolicies AttendancePolicy[]
-  attendanceAssignments AttendanceAssignment[]
-  attendancePunches AttendancePunch[]
-  attendanceDaily AttendanceDaily[]
-  attendanceCorrections AttendanceCorrection[]
-  salaryComponents SalaryComponent[]
-  salaryPolicies PayrollPolicy[]
-  salaryStructures SalaryStructure[]
-  salaryAssignments SalaryAssignment[]
-  formulaVersions FormulaVersion[]
-  workflows LeaveWorkflow[]
-  leaveConfig       LeaveConfig?
-  leaveTypes        LeaveType[]
-  leavePolicies     LeavePolicy[]
-  versions          DocumentVersion[]  @relation("DocumentVersiontenant")
-  documentBranches  DocumentBranch[]   @relation("DocumentBranchtenant")
-  documents         Document[]         @relation("Documenttenant")
-  types             DocumentType[]     @relation("DocumentTypetenant")
-  categories        DocumentCategory[] @relation("DocumentCategorytenant")
-  events            EmploymentEvent[]  @relation("EmploymentEventtenant")
-  employees         Employee[]         @relation("Employeetenant")
-  id                String             @id @default(uuid()) @db.Uuid
-  slug              String             @unique @db.Citext
-  name              String             @db.VarChar(160)
-  status            TenantStatus       @default(PROVISIONING)
-  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
-  departments       Department[]
-  designations      Designation[]
-  grades            Grade[]
-  employmentTypes   EmploymentType[]
-  banks             Bank[]
-  shifts            Shift[]
-  holidays          Holiday[]
-  weeklyOffs        WeeklyOff[]
-  profile           TenantProfile?
-  settings          TenantSetting[]
-  branches          Branch[]
-  memberships       TenantMembership[]
-  invitations       TenantInvitation[]
-  roles             TenantRole[]
-  auditEvents       TenantAuditEvent[]
-  systemAuditEvents SystemAuditEvent[] @relation("SystemAuditTargetTenant")
+  attendanceMonthReviews    AttendanceMonthReview[]
+  attendanceSnapshots       AttendanceSnapshot[]
+  attendancePayrollUsages   AttendancePayrollUsage[]
+  attendancePolicies        AttendancePolicy[]
+  attendanceRules           AttendanceRuleMaster[]
+  shiftGroups               ShiftGroup[]
+  attendanceAssignments     AttendanceAssignment[]
+  attendancePunches         AttendancePunch[]
+  attendanceDaily           AttendanceDaily[]
+  attendanceCorrections     AttendanceCorrection[]
+  salaryComponents          SalaryComponent[]
+  salaryPolicies            PayrollPolicy[]
+  salaryStructures          SalaryStructure[]
+  salaryAssignments         SalaryAssignment[]
+  formulaVersions           FormulaVersion[]
+  workflows                 LeaveWorkflow[]
+  leaveConfig               LeaveConfig?
+  leaveTypes                LeaveType[]
+  leavePolicies             LeavePolicy[]
+  leaveConversions          LeaveConversion[]
+  leaveEncashmentRequests   LeaveEncashmentRequest[]
+  leaveAccrualRequests      LeaveAccrualRequest[]
+  versions                  DocumentVersion[]          @relation("DocumentVersiontenant")
+  documentBranches          DocumentBranch[]           @relation("DocumentBranchtenant")
+  documents                 Document[]                 @relation("Documenttenant")
+  types                     DocumentType[]             @relation("DocumentTypetenant")
+  categories                DocumentCategory[]         @relation("DocumentCategorytenant")
+  events                    EmploymentEvent[]          @relation("EmploymentEventtenant")
+  employees                 Employee[]                 @relation("Employeetenant")
+  id                        String                     @id @default(uuid()) @db.Uuid
+  slug                      String                     @unique @db.Citext
+  name                      String                     @db.VarChar(160)
+  status                    TenantStatus               @default(PROVISIONING)
+  createdAt                 DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  departments               Department[]
+  designations              Designation[]
+  grades                    Grade[]
+  employmentTypes           EmploymentType[]
+  banks                     Bank[]
+  shifts                    Shift[]
+  holidays                  Holiday[]
+  weeklyOffs                WeeklyOff[]
+  profile                   TenantProfile?
+  settings                  TenantSetting[]
+  branches                  Branch[]
+  memberships               TenantMembership[]
+  invitations               TenantInvitation[]
+  roles                     TenantRole[]
+  auditEvents               TenantAuditEvent[]
+  systemAuditEvents         SystemAuditEvent[]         @relation("SystemAuditTargetTenant")
 
   @@map("tenants")
 }
 
 model TenantProfile {
-  registrationDetails Json? @map("registration_details")
-  contactEmail  String?  @map("contact_email") @db.VarChar(320)
-  contactNumber String?  @map("contact_number") @db.VarChar(32)
-  address       String?  @db.VarChar(500)
-  website       String?  @db.VarChar(300)
-  tenantId      String   @id @map("tenant_id") @db.Uuid
-  displayName   String   @map("display_name") @db.VarChar(160)
-  legalName     String?  @map("legal_name") @db.VarChar(200)
-  locale        String   @default("en") @db.VarChar(16)
-  timeZone      String   @default("UTC") @map("time_zone") @db.VarChar(64)
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  registrationDetails Json?    @map("registration_details")
+  contactEmail        String?  @map("contact_email") @db.VarChar(320)
+  contactNumber       String?  @map("contact_number") @db.VarChar(32)
+  address             String?  @db.VarChar(500)
+  website             String?  @db.VarChar(300)
+  tenantId            String   @id @map("tenant_id") @db.Uuid
+  displayName         String   @map("display_name") @db.VarChar(160)
+  legalName           String?  @map("legal_name") @db.VarChar(200)
+  locale              String   @default("en") @db.VarChar(16)
+  timeZone            String   @default("UTC") @map("time_zone") @db.VarChar(64)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@map("tenant_profiles")
 }
@@ -227,20 +232,20 @@ model TenantSetting {
 
 model Branch {
   attendanceAssignments AttendanceAssignment[]
-  documentBranches   DocumentBranch[]         @relation("DocumentBranchbranch")
-  employees          Employee[]               @relation("Employeebranch")
-  address            String?                  @db.VarChar(500)
-  holidayAssignments HolidayBranch[]
-  weeklyOffs         WeeklyOff[]
-  id                 String                   @id @default(uuid()) @db.Uuid
-  tenantId           String                   @map("tenant_id") @db.Uuid
-  code               String                   @db.VarChar(64)
-  name               String                   @db.VarChar(160)
-  status             BranchStatus             @default(ACTIVE)
-  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  memberships        TenantMembershipBranch[]
+  documentBranches      DocumentBranch[]         @relation("DocumentBranchbranch")
+  employees             Employee[]               @relation("Employeebranch")
+  address               String?                  @db.VarChar(500)
+  holidayAssignments    HolidayBranch[]
+  weeklyOffs            WeeklyOff[]
+  id                    String                   @id @default(uuid()) @db.Uuid
+  tenantId              String                   @map("tenant_id") @db.Uuid
+  code                  String                   @db.VarChar(64)
+  name                  String                   @db.VarChar(160)
+  status                BranchStatus             @default(ACTIVE)
+  createdAt             DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant                Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  memberships           TenantMembershipBranch[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -398,13 +403,13 @@ model SystemRolePermission {
 }
 
 model SystemAdministrator {
-  userId      String                    @id @map("user_id") @db.Text
-  status      SystemAdministratorStatus @default(ACTIVE)
-  authVersion Int                       @default(1) @map("auth_version")
-  createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user        User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
-  roles       SystemRoleAssignment[]
+  userId        String                    @id @map("user_id") @db.Text
+  status        SystemAdministratorStatus @default(ACTIVE)
+  authVersion   Int                       @default(1) @map("auth_version")
+  createdAt     DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user          User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  roles         SystemRoleAssignment[]
   companyEvents TenantAuditEvent[]
 
   @@map("system_administrators")
@@ -424,20 +429,20 @@ model SystemRoleAssignment {
 }
 
 model TenantAuditEvent {
-  id                String           @id @default(uuid()) @db.Uuid
-  tenantId          String           @map("tenant_id") @db.Uuid
-  actorMembershipId String?           @map("actor_membership_id") @db.Text
-  actorUserId       String           @map("actor_user_id") @db.Text
-  action            String           @db.VarChar(128)
-  targetType        String?          @map("target_type") @db.VarChar(64)
-  targetId          String?          @map("target_id") @db.Text
-  requestId         String?          @map("request_id") @db.VarChar(128)
-  metadata          Json?            @db.JsonB
-  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  platformActorId   String? @map("platform_actor_id") @db.Text
-  platformActor SystemAdministrator? @relation(fields: [platformActorId], references: [userId], onDelete: Restrict)
-  actorMembership   TenantMembership? @relation("TenantAuditActor", fields: [tenantId, actorMembershipId, actorUserId], references: [tenantId, id, userId], onDelete: Restrict)
+  id                String               @id @default(uuid()) @db.Uuid
+  tenantId          String               @map("tenant_id") @db.Uuid
+  actorMembershipId String?              @map("actor_membership_id") @db.Text
+  actorUserId       String               @map("actor_user_id") @db.Text
+  action            String               @db.VarChar(128)
+  targetType        String?              @map("target_type") @db.VarChar(64)
+  targetId          String?              @map("target_id") @db.Text
+  requestId         String?              @map("request_id") @db.VarChar(128)
+  metadata          Json?                @db.JsonB
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant            Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  platformActorId   String?              @map("platform_actor_id") @db.Text
+  platformActor     SystemAdministrator? @relation(fields: [platformActorId], references: [userId], onDelete: Restrict)
+  actorMembership   TenantMembership?    @relation("TenantAuditActor", fields: [tenantId, actorMembershipId, actorUserId], references: [tenantId, id, userId], onDelete: Restrict)
 
   @@index([tenantId, createdAt])
   @@index([tenantId, action, createdAt])
@@ -554,19 +559,21 @@ model Bank {
 }
 
 model Shift {
+  groupMappings         ShiftGroupMapping[]
+  defaultGroups         ShiftGroup[]
   attendanceAssignments AttendanceAssignment[]
-  employees   Employee[] @relation("Employeeshift")
-  id          String     @id @default(uuid()) @db.Uuid
-  tenantId    String     @map("tenant_id") @db.Uuid
-  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
-  name        String     @db.Citext
-  code        String     @db.VarChar(64)
-  active      Boolean    @default(true)
-  description String?    @db.VarChar(500)
-  startTime   String     @map("start_time") @db.VarChar(5)
-  endTime     String     @map("end_time") @db.VarChar(5)
+  employees             Employee[]             @relation("Employeeshift")
+  id                    String                 @id @default(uuid()) @db.Uuid
+  tenantId              String                 @map("tenant_id") @db.Uuid
+  tenant                Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  name                  String                 @db.Citext
+  code                  String                 @db.VarChar(64)
+  active                Boolean                @default(true)
+  description           String?                @db.VarChar(500)
+  startTime             String                 @map("start_time") @db.VarChar(5)
+  endTime               String                 @map("end_time") @db.VarChar(5)
 
   @@unique([tenantId, name])
   @@unique([tenantId, code])
@@ -619,56 +626,59 @@ model WeeklyOff {
 
 model Employee {
   attendanceMonthReviews AttendanceMonthReview[]
-  attendanceAssignments AttendanceAssignment[]
-  attendancePunches AttendancePunch[]
-  attendanceDaily AttendanceDaily[]
-  attendanceCorrections AttendanceCorrection[]
-  salaryAssignments SalaryAssignment[]
-  leaveAssignments  LeaveAssignment[]
-  leaveApplications LeaveApplication[]
-  leaveSlots        LeaveSlot[]
-  leaveEntries      LeaveEntry[]
-  documents         Document[]         @relation("Documentemployee")
-  events            EmploymentEvent[]  @relation("EmploymentEventemployee")
-  id                String             @id @default(uuid()) @db.Uuid
-  tenant            Tenant             @relation("Employeetenant", fields: [tenantId], references: [id], onDelete: Restrict)
-  tenantId          String             @map("tenant_id") @db.Uuid
-  code              String
-  firstName         String             @map("first_name")
-  lastName          String?            @map("last_name")
-  joiningDate       DateTime           @map("joining_date") @db.Date
-  status            String
-  branch            Branch             @relation("Employeebranch", fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
-  branchId          String             @map("branch_id") @db.Uuid
-  department        Department?        @relation("Employeedepartment", fields: [tenantId, departmentId], references: [tenantId, id], onDelete: Restrict)
-  departmentId      String?            @map("department_id") @db.Uuid
-  designation       Designation?       @relation("Employeedesignation", fields: [tenantId, designationId], references: [tenantId, id], onDelete: Restrict)
-  designationId     String?            @map("designation_id") @db.Uuid
-  employmentType    EmploymentType?    @relation("EmployeeemploymentType", fields: [tenantId, employmentTypeId], references: [tenantId, id], onDelete: Restrict)
-  employmentTypeId  String?            @map("employment_type_id") @db.Uuid
-  grade             Grade?             @relation("Employeegrade", fields: [tenantId, gradeId], references: [tenantId, id], onDelete: Restrict)
-  gradeId           String?            @map("grade_id") @db.Uuid
-  shift             Shift?             @relation("Employeeshift", fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Restrict)
-  shiftId           String?            @map("shift_id") @db.Uuid
-  bank              Bank?              @relation("Employeebank", fields: [tenantId, bankId], references: [tenantId, id], onDelete: Restrict)
-  bankId            String?            @map("bank_id") @db.Uuid
-  manager           Employee?          @relation("Employeemanager", fields: [tenantId, managerId], references: [tenantId, id], onDelete: Restrict)
-  managerId         String?            @map("manager_id") @db.Uuid
-  headsDepartment   Department?        @relation("EmployeeheadsDepartment", fields: [tenantId, headsDepartmentId], references: [tenantId, id], onDelete: Restrict)
-  headsDepartmentId String?            @map("heads_department_id") @db.Uuid
-  membership        TenantMembership?  @relation("Employeemembership", fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
-  membershipId      String?            @map("membership_id")
-  portalEmail       String?            @map("portal_email")
-  profile           Json
-  secrets           String?
-  photoId           String?            @map("photo_id") @db.Uuid
-  photoMime         String?            @map("photo_mime")
-  photoSize         Int?               @map("photo_size")
-  lastWorkingDate   DateTime?          @map("last_working_date") @db.Date
-  separationType    String?            @map("separation_type")
-  reason            String?
-  revision          Int
-  reports           Employee[]         @relation("Employeemanager")
+  attendanceAssignments  AttendanceAssignment[]
+  attendancePunches      AttendancePunch[]
+  attendanceDaily        AttendanceDaily[]
+  attendanceCorrections  AttendanceCorrection[]
+  salaryAssignments      SalaryAssignment[]
+  leaveAssignments       LeaveAssignment[]
+  leaveApplications      LeaveApplication[]
+  leaveSlots             LeaveSlot[]
+  leaveEntries           LeaveEntry[]
+  leaveConversions       LeaveConversion[]
+  leaveEncashments       LeaveEncashmentRequest[]
+  leaveAccrualRequests   LeaveAccrualRequest[]
+  documents              Document[]               @relation("Documentemployee")
+  events                 EmploymentEvent[]        @relation("EmploymentEventemployee")
+  id                     String                   @id @default(uuid()) @db.Uuid
+  tenant                 Tenant                   @relation("Employeetenant", fields: [tenantId], references: [id], onDelete: Restrict)
+  tenantId               String                   @map("tenant_id") @db.Uuid
+  code                   String
+  firstName              String                   @map("first_name")
+  lastName               String?                  @map("last_name")
+  joiningDate            DateTime                 @map("joining_date") @db.Date
+  status                 String
+  branch                 Branch                   @relation("Employeebranch", fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  branchId               String                   @map("branch_id") @db.Uuid
+  department             Department?              @relation("Employeedepartment", fields: [tenantId, departmentId], references: [tenantId, id], onDelete: Restrict)
+  departmentId           String?                  @map("department_id") @db.Uuid
+  designation            Designation?             @relation("Employeedesignation", fields: [tenantId, designationId], references: [tenantId, id], onDelete: Restrict)
+  designationId          String?                  @map("designation_id") @db.Uuid
+  employmentType         EmploymentType?          @relation("EmployeeemploymentType", fields: [tenantId, employmentTypeId], references: [tenantId, id], onDelete: Restrict)
+  employmentTypeId       String?                  @map("employment_type_id") @db.Uuid
+  grade                  Grade?                   @relation("Employeegrade", fields: [tenantId, gradeId], references: [tenantId, id], onDelete: Restrict)
+  gradeId                String?                  @map("grade_id") @db.Uuid
+  shift                  Shift?                   @relation("Employeeshift", fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Restrict)
+  shiftId                String?                  @map("shift_id") @db.Uuid
+  bank                   Bank?                    @relation("Employeebank", fields: [tenantId, bankId], references: [tenantId, id], onDelete: Restrict)
+  bankId                 String?                  @map("bank_id") @db.Uuid
+  manager                Employee?                @relation("Employeemanager", fields: [tenantId, managerId], references: [tenantId, id], onDelete: Restrict)
+  managerId              String?                  @map("manager_id") @db.Uuid
+  headsDepartment        Department?              @relation("EmployeeheadsDepartment", fields: [tenantId, headsDepartmentId], references: [tenantId, id], onDelete: Restrict)
+  headsDepartmentId      String?                  @map("heads_department_id") @db.Uuid
+  membership             TenantMembership?        @relation("Employeemembership", fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  membershipId           String?                  @map("membership_id")
+  portalEmail            String?                  @map("portal_email")
+  profile                Json
+  secrets                String?
+  photoId                String?                  @map("photo_id") @db.Uuid
+  photoMime              String?                  @map("photo_mime")
+  photoSize              Int?                     @map("photo_size")
+  lastWorkingDate        DateTime?                @map("last_working_date") @db.Date
+  separationType         String?                  @map("separation_type")
+  reason                 String?
+  revision               Int
+  reports                Employee[]               @relation("Employeemanager")
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -782,18 +792,22 @@ model DocumentVersion {
 }
 
 model LeaveType {
-  leaveRules        LeaveRule[]
-  leaveApplications LeaveApplication[]
-  leaveEntries      LeaveEntry[]
-  id                String             @id @default(uuid()) @db.Uuid
-  tenantId          String             @map("tenant_id") @db.Uuid
-  name              String
-  code              String
-  description       String
-  paid              Boolean
-  allocated         Boolean
-  active            Boolean
-  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  leaveRules         LeaveRule[]
+  leaveApplications  LeaveApplication[]
+  leaveEntries       LeaveEntry[]
+  accrualRequests    LeaveAccrualRequest[]
+  conversionsFrom    LeaveConversion[]        @relation("ConversionSource")
+  conversionsTo      LeaveConversion[]        @relation("ConversionTarget")
+  encashmentRequests LeaveEncashmentRequest[]
+  id                 String                   @id @default(uuid()) @db.Uuid
+  tenantId           String                   @map("tenant_id") @db.Uuid
+  name               String
+  code               String
+  description        String
+  paid               Boolean
+  allocated          Boolean
+  active             Boolean
+  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -801,15 +815,22 @@ model LeaveType {
 }
 
 model LeavePolicy {
-  leaveRules        LeaveRule[]
-  leaveConfigs      LeaveConfig[]
-  leaveAssignments  LeaveAssignment[]
-  leaveApplications LeaveApplication[]
-  id                String             @id @default(uuid()) @db.Uuid
-  tenantId          String             @map("tenant_id") @db.Uuid
-  name              String
-  created           DateTime           @default(now()) @db.Timestamptz(6)
-  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  leaveRules         LeaveRule[]
+  leaveConfigs       LeaveConfig[]
+  leaveAssignments   LeaveAssignment[]
+  leaveApplications  LeaveApplication[]
+  conversions        LeaveConversion[]
+  accrualRequests    LeaveAccrualRequest[]
+  encashmentRequests LeaveEncashmentRequest[]
+  id                 String                   @id @default(uuid()) @db.Uuid
+  tenantId           String                   @map("tenant_id") @db.Uuid
+  name               String
+  approvalStatus     String                   @default("PENDING") @map("approval_status")
+  createdBy          String?                  @map("created_by")
+  approvedBy         String?                  @map("approved_by")
+  approvedAt         DateTime?                @map("approved_at") @db.Timestamptz(6)
+  created            DateTime                 @default(now()) @db.Timestamptz(6)
+  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@unique([tenantId, id])
   @@map("leave_policy")
@@ -861,28 +882,30 @@ model LeaveApplication {
   leaveSlots   LeaveSlot[]
   leaveEntries LeaveEntry[]
   leaveEvents  LeaveEvent[]
-  id           String       @id @default(uuid()) @db.Uuid
-  tenantId     String       @map("tenant_id") @db.Uuid
-  employeeId   String       @db.Uuid
-  cycle        DateTime     @db.Date
-  policyId     String       @db.Uuid
-  typeId       String       @db.Uuid
+  conversions  LeaveConversion[]
+  encashments  LeaveEncashmentRequest[]
+  id           String                   @id @default(uuid()) @db.Uuid
+  tenantId     String                   @map("tenant_id") @db.Uuid
+  employeeId   String                   @db.Uuid
+  cycle        DateTime                 @db.Date
+  policyId     String                   @db.Uuid
+  typeId       String                   @db.Uuid
   snapshot     Json
-  start        DateTime     @db.Date
-  end          DateTime     @db.Date
+  start        DateTime                 @db.Date
+  end          DateTime                 @db.Date
   part         String
-  days         Decimal      @db.Decimal(10, 4)
+  days         Decimal                  @db.Decimal(10, 4)
   reason       String
   status       String
   cancelling   Boolean
-  fileId       String?      @db.Uuid
+  fileId       String?                  @db.Uuid
   filename     String?
   mime         String?
-  created      DateTime     @default(now()) @db.Timestamptz(6)
+  created      DateTime                 @default(now()) @db.Timestamptz(6)
   actor        String
-  employee     Employee     @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
-  policy       LeavePolicy  @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
-  type         LeaveType    @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
+  employee     Employee                 @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  policy       LeavePolicy              @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+  type         LeaveType                @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, id, employeeId])
@@ -904,35 +927,180 @@ model LeaveSlot {
   @@map("leave_slot")
 }
 
-model LeaveEntry {
-  id            String            @id @default(uuid()) @db.Uuid
-  tenantId      String            @map("tenant_id") @db.Uuid
-  employeeId    String            @db.Uuid
-  cycle         DateTime          @db.Date
-  typeId        String            @db.Uuid
-  applicationId String?           @db.Uuid
-  kind          String
-  amount        Decimal           @db.Decimal(10, 4)
-  period        DateTime?         @db.Date
-  actor         String
+model LeaveAccrualRequest {
+  id         String              @id @default(uuid()) @db.Uuid
+  tenantId   String              @map("tenant_id") @db.Uuid
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId String              @db.Uuid
+  employee   Employee            @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  policyId   String              @db.Uuid
+  policy     LeavePolicy         @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+  typeId     String              @db.Uuid
+  type       LeaveType           @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
+  cycle      DateTime            @db.Date
+  sourceKey  String
+  amount     Decimal             @db.Decimal(10, 4)
+  evidence   Json
+  stages     Json
+  stageIndex Int                 @default(0)
+  status     String              @default("Pending")
+  actor      String
+  createdBy  String
+  created    DateTime            @default(now()) @db.Timestamptz(6)
+  events     LeaveAccrualEvent[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sourceKey])
+  @@index([tenantId, employeeId, cycle])
+  @@map("leave_accrual_request")
+}
+
+model LeaveAccrualEvent {
+  id        String              @id @default(uuid()) @db.Uuid
+  tenantId  String              @map("tenant_id") @db.Uuid
+  requestId String              @db.Uuid
+  request   LeaveAccrualRequest @relation(fields: [tenantId, requestId], references: [tenantId, id], onDelete: Restrict)
+  stage     Int
+  action    String
+  actor     String
+  reason    String
+  created   DateTime            @default(now()) @db.Timestamptz(6)
+
+  @@unique([tenantId, requestId, stage])
+  @@map("leave_accrual_event")
+}
+
+model LeaveConversion {
+  id            String                 @id @default(uuid()) @db.Uuid
+  tenantId      String                 @map("tenant_id") @db.Uuid
+  tenant        Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId    String                 @db.Uuid
+  applicationId String?                @db.Uuid
+  employee      Employee               @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  application   LeaveApplication?      @relation(fields: [tenantId, applicationId], references: [tenantId, id], onDelete: Restrict)
+  policyId      String                 @db.Uuid
+  policy        LeavePolicy            @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+  sourceTypeId  String                 @db.Uuid
+  sourceType    LeaveType              @relation("ConversionSource", fields: [tenantId, sourceTypeId], references: [tenantId, id], onDelete: Restrict)
+  targetTypeId  String                 @db.Uuid
+  targetType    LeaveType              @relation("ConversionTarget", fields: [tenantId, targetTypeId], references: [tenantId, id], onDelete: Restrict)
+  cycle         DateTime               @db.Date
+  sourceAmount  Decimal                @db.Decimal(10, 4)
+  targetAmount  Decimal                @db.Decimal(10, 4)
+  stages        Json
+  stageIndex    Int                    @default(0)
+  status        String                 @default("Pending")
   reason        String
-  created       DateTime          @default(now()) @db.Timestamptz(6)
-  employee      Employee          @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
-  type          LeaveType         @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
-  application   LeaveApplication? @relation(fields: [tenantId, applicationId], references: [tenantId, id], onDelete: Restrict)
+  actor         String
+  createdBy     String
+  created       DateTime               @default(now()) @db.Timestamptz(6)
+  events        LeaveConversionEvent[]
+  entries       LeaveEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, id, employeeId])
+  @@index([tenantId, employeeId, cycle])
+  @@map("leave_conversion")
+}
+
+model LeaveConversionEvent {
+  id           String          @id @default(uuid()) @db.Uuid
+  tenantId     String          @map("tenant_id") @db.Uuid
+  conversionId String          @db.Uuid
+  conversion   LeaveConversion @relation(fields: [tenantId, conversionId], references: [tenantId, id], onDelete: Restrict)
+  stage        Int
+  action       String
+  actor        String
+  reason       String
+  created      DateTime        @default(now()) @db.Timestamptz(6)
+
+  @@unique([tenantId, conversionId, stage])
+  @@map("leave_conversion_event")
+}
+
+model LeaveEncashmentRequest {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  tenantId           String                 @map("tenant_id") @db.Uuid
+  employeeId         String                 @db.Uuid
+  policyId           String                 @db.Uuid
+  typeId             String                 @db.Uuid
+  cycle              DateTime               @db.Date
+  days               Decimal                @db.Decimal(10, 4)
+  formulaVersionId   String                 @db.Uuid
+  dailyRate          Decimal?               @db.Decimal(14, 4)
+  payoutAmount       Decimal?               @db.Decimal(14, 2)
+  stages             Json
+  stageIndex         Int                    @default(0)
+  status             String                 @default("Pending")
+  reason             String
+  actor              String
+  createdBy          String
+  created            DateTime               @default(now()) @db.Timestamptz(6)
+  tenant             Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employee           Employee               @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  policy             LeavePolicy            @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+  type               LeaveType              @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
+  events             LeaveEncashmentEvent[]
+  entries            LeaveEntry[]
+  leaveApplication   LeaveApplication?      @relation(fields: [leaveApplicationId], references: [id])
+  leaveApplicationId String?                @db.Uuid
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, id, employeeId])
+  @@index([tenantId, employeeId, cycle])
+  @@map("leave_encashment_request")
+}
+
+model LeaveEncashmentEvent {
+  id        String                 @id @default(uuid()) @db.Uuid
+  tenantId  String                 @map("tenant_id") @db.Uuid
+  requestId String                 @db.Uuid
+  stage     Int
+  action    String
+  actor     String
+  reason    String
+  created   DateTime               @default(now()) @db.Timestamptz(6)
+  request   LeaveEncashmentRequest @relation(fields: [tenantId, requestId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, requestId, stage])
+  @@map("leave_encashment_event")
+}
+
+model LeaveEntry {
+  id              String                  @id @default(uuid()) @db.Uuid
+  tenantId        String                  @map("tenant_id") @db.Uuid
+  employeeId      String                  @db.Uuid
+  cycle           DateTime                @db.Date
+  typeId          String                  @db.Uuid
+  applicationId   String?                 @db.Uuid
+  conversionId    String?                 @db.Uuid
+  encashmentId    String?                 @db.Uuid
+  conversion      LeaveConversion?        @relation(fields: [tenantId, conversionId, employeeId], references: [tenantId, id, employeeId], onDelete: Restrict)
+  encashment      LeaveEncashmentRequest? @relation(fields: [tenantId, encashmentId, employeeId], references: [tenantId, id, employeeId], onDelete: Restrict)
+  kind            String
+  amount          Decimal                 @db.Decimal(10, 4)
+  period          DateTime?               @db.Date
+  actor           String
+  reason          String
+  accrualEvidence Json?                   @map("accrual_evidence")
+  created         DateTime                @default(now()) @db.Timestamptz(6)
+  employee        Employee                @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  type            LeaveType               @relation(fields: [tenantId, typeId], references: [tenantId, id], onDelete: Restrict)
+  application     LeaveApplication?       @relation(fields: [tenantId, applicationId], references: [tenantId, id], onDelete: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, employeeId, cycle, typeId, period])
   @@unique([tenantId, applicationId, kind])
+  @@unique([tenantId, conversionId, kind])
+  @@unique([tenantId, encashmentId, kind])
   @@map("leave_entry")
 }
 
 model LeaveEvent {
-  flow Json?
-  revision Int?
-  workflowId String? @db.Uuid
-  workflow LeaveWorkflow? @relation(fields: [tenantId, workflowId], references: [tenantId, id], onDelete: Restrict)
-  @@unique([tenantId, applicationId, revision])
+  flow          Json?
+  revision      Int?
+  workflowId    String?          @db.Uuid
+  workflow      LeaveWorkflow?   @relation(fields: [tenantId, workflowId], references: [tenantId, id], onDelete: Restrict)
   id            String           @id @default(uuid()) @db.Uuid
   tenantId      String           @map("tenant_id") @db.Uuid
   applicationId String           @db.Uuid
@@ -942,51 +1110,56 @@ model LeaveEvent {
   created       DateTime         @default(now()) @db.Timestamptz(6)
   application   LeaveApplication @relation(fields: [tenantId, applicationId], references: [tenantId, id], onDelete: Restrict)
 
+  @@unique([tenantId, applicationId, revision])
   @@unique([tenantId, id])
   @@map("leave_event")
 }
+
 model LeaveWorkflow {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  name String @db.Citext
+  id          String       @id @default(uuid()) @db.Uuid
+  tenantId    String       @map("tenant_id") @db.Uuid
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name        String       @db.Citext
   description String
-  kind String
-  active Boolean
-  isDefault Boolean
-  stages Json
-  events LeaveEvent[]
-  @@unique([tenantId,id])
-  @@unique([tenantId,name])
+  kind        String
+  active      Boolean
+  isDefault   Boolean
+  stages      Json
+  events      LeaveEvent[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
   @@map("leave_workflow")
 }
 
 model FormulaTemplate {
-  code String @id
-  name String
+  code      String           @id
+  name      String
   statutory Boolean
-  rule Json
-  versions FormulaVersion[]
+  rule      Json
+  versions  FormulaVersion[]
+
   @@map("formula_templates")
 }
 
 model FormulaVersion {
-  salaryComponents SalaryComponent[]
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  code String
-  template FormulaTemplate @relation(fields: [code], references: [code])
-  version Int
-  rule Json
-  dependencySnapshot Json @map("dependency_snapshot")
-  dependencyVersionIds Json @map("dependency_version_ids")
-  status String @default("DRAFT")
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  createdBy String @map("created_by")
-  approvedBy String? @map("approved_by")
-  approvedAt DateTime? @map("approved_at") @db.Timestamptz(6)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  salaryComponents     SalaryComponent[]
+  id                   String            @id @default(uuid()) @db.Uuid
+  tenantId             String            @map("tenant_id") @db.Uuid
+  tenant               Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code                 String
+  template             FormulaTemplate   @relation(fields: [code], references: [code])
+  version              Int
+  rule                 Json
+  dependencySnapshot   Json              @map("dependency_snapshot")
+  dependencyVersionIds Json              @map("dependency_version_ids")
+  status               String            @default("DRAFT")
+  effectiveFrom        DateTime          @map("effective_from") @db.Date
+  createdBy            String            @map("created_by")
+  approvedBy           String?           @map("approved_by")
+  approvedAt           DateTime?         @map("approved_at") @db.Timestamptz(6)
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
   @@unique([tenantId, code, version])
   @@unique([tenantId, id])
   @@index([tenantId, code, status, effectiveFrom])
@@ -994,20 +1167,21 @@ model FormulaVersion {
 }
 
 model SalaryComponent {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  code String
-  name String
-  version Int
-  category String
-  proratable Boolean
-  formulaVersionId String @map("formula_version_id") @db.Uuid
-  formulaVersion FormulaVersion @relation(fields: [tenantId, formulaVersionId], references: [tenantId, id], onDelete: Restrict)
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  lines SalaryStructureLine[]
+  id               String                @id @default(uuid()) @db.Uuid
+  tenantId         String                @map("tenant_id") @db.Uuid
+  tenant           Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code             String
+  name             String
+  version          Int
+  category         String
+  proratable       Boolean
+  formulaVersionId String                @map("formula_version_id") @db.Uuid
+  formulaVersion   FormulaVersion        @relation(fields: [tenantId, formulaVersionId], references: [tenantId, id], onDelete: Restrict)
+  effectiveFrom    DateTime              @map("effective_from") @db.Date
+  createdBy        String                @map("created_by")
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  lines            SalaryStructureLine[]
+
   @@unique([tenantId, id])
   @@unique([tenantId, code, version])
   @@unique([tenantId, code, effectiveFrom])
@@ -1015,22 +1189,23 @@ model SalaryComponent {
 }
 
 model PayrollPolicy {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  code String
-  name String
-  version Int
-  currency String
-  precision Int
-  salaryBasis String @map("salary_basis")
-  fixedDays Int? @map("fixed_days")
-  prorationMode String @map("proration_mode")
-  totalFormulas Json @map("total_formulas")
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  structures SalaryStructure[]
+  id            String            @id @default(uuid()) @db.Uuid
+  tenantId      String            @map("tenant_id") @db.Uuid
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code          String
+  name          String
+  version       Int
+  currency      String
+  precision     Int
+  salaryBasis   String            @map("salary_basis")
+  fixedDays     Int?              @map("fixed_days")
+  prorationMode String            @map("proration_mode")
+  totalFormulas Json              @map("total_formulas")
+  effectiveFrom DateTime          @map("effective_from") @db.Date
+  createdBy     String            @map("created_by")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  structures    SalaryStructure[]
+
   @@unique([tenantId, id])
   @@unique([tenantId, code, version])
   @@unique([tenantId, code, effectiveFrom])
@@ -1038,19 +1213,20 @@ model PayrollPolicy {
 }
 
 model SalaryStructure {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  code String
-  name String
-  version Int
-  policyId String @map("policy_id") @db.Uuid
-  policy PayrollPolicy @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  lines SalaryStructureLine[]
-  assignments SalaryAssignment[]
+  id            String                @id @default(uuid()) @db.Uuid
+  tenantId      String                @map("tenant_id") @db.Uuid
+  tenant        Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code          String
+  name          String
+  version       Int
+  policyId      String                @map("policy_id") @db.Uuid
+  policy        PayrollPolicy         @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+  effectiveFrom DateTime              @map("effective_from") @db.Date
+  createdBy     String                @map("created_by")
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  lines         SalaryStructureLine[]
+  assignments   SalaryAssignment[]
+
   @@unique([tenantId, id])
   @@unique([tenantId, code, version])
   @@unique([tenantId, code, effectiveFrom])
@@ -1058,40 +1234,42 @@ model SalaryStructure {
 }
 
 model SalaryStructureLine {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  structureId String @map("structure_id") @db.Uuid
-  componentId String @map("component_id") @db.Uuid
-  structure SalaryStructure @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Restrict)
-  component SalaryComponent @relation(fields: [tenantId, componentId], references: [tenantId, id], onDelete: Restrict)
-  bindings Json
+  id          String          @id @default(uuid()) @db.Uuid
+  tenantId    String          @map("tenant_id") @db.Uuid
+  structureId String          @map("structure_id") @db.Uuid
+  componentId String          @map("component_id") @db.Uuid
+  structure   SalaryStructure @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Restrict)
+  component   SalaryComponent @relation(fields: [tenantId, componentId], references: [tenantId, id], onDelete: Restrict)
+  bindings    Json
+
   @@unique([tenantId, structureId, componentId])
   @@map("salary_structure_lines")
 }
 
 model SalaryAssignment {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  employeeId String @map("employee_id") @db.Uuid
-  employee Employee @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
-  structureId String @map("structure_id") @db.Uuid
-  structure SalaryStructure @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Restrict)
-  previousId String? @map("previous_id") @db.Uuid
-  previous SalaryAssignment? @relation("SalaryRevision", fields: [tenantId, employeeId, previousId], references: [tenantId, employeeId, id], onDelete: Restrict)
-  revisions SalaryAssignment[] @relation("SalaryRevision")
-  version Int
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  inputs Json
-  result Json
-  reason String
-  status String @default("DRAFT")
-  createdBy String @map("created_by")
-  submittedAt DateTime? @map("submitted_at") @db.Timestamptz(6)
-  reviewedBy String? @map("reviewed_by")
-  reviewedAt DateTime? @map("reviewed_at") @db.Timestamptz(6)
-  reviewReason String? @map("review_reason")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id            String             @id @default(uuid()) @db.Uuid
+  tenantId      String             @map("tenant_id") @db.Uuid
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId    String             @map("employee_id") @db.Uuid
+  employee      Employee           @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  structureId   String             @map("structure_id") @db.Uuid
+  structure     SalaryStructure    @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Restrict)
+  previousId    String?            @map("previous_id") @db.Uuid
+  previous      SalaryAssignment?  @relation("SalaryRevision", fields: [tenantId, employeeId, previousId], references: [tenantId, employeeId, id], onDelete: Restrict)
+  revisions     SalaryAssignment[] @relation("SalaryRevision")
+  version       Int
+  effectiveFrom DateTime           @map("effective_from") @db.Date
+  inputs        Json
+  result        Json
+  reason        String
+  status        String             @default("DRAFT")
+  createdBy     String             @map("created_by")
+  submittedAt   DateTime?          @map("submitted_at") @db.Timestamptz(6)
+  reviewedBy    String?            @map("reviewed_by")
+  reviewedAt    DateTime?          @map("reviewed_at") @db.Timestamptz(6)
+  reviewReason  String?            @map("review_reason")
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
   @@unique([tenantId, id])
   @@unique([tenantId, employeeId, version])
   @@unique([tenantId, employeeId, id])
@@ -1099,421 +1277,535 @@ model SalaryAssignment {
   @@map("salary_assignments")
 }
 
+model ShiftGroup {
+  id             String              @id @default(uuid()) @db.Uuid
+  tenantId       String              @map("tenant_id") @db.Uuid
+  tenant         Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code           String
+  name           String
+  version        Int
+  effectiveFrom  DateTime            @map("effective_from") @db.Date
+  description    String
+  active         Boolean
+  branchIds      String[]            @map("branch_ids") @db.Uuid
+  defaultShiftId String              @map("default_shift_id") @db.Uuid
+  defaultShift   Shift               @relation(fields: [tenantId, defaultShiftId], references: [tenantId, id], onDelete: Restrict)
+  approvalStatus String              @default("PENDING") @map("approval_status")
+  createdBy      String              @map("created_by")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  approvedBy     String?             @map("approved_by")
+  approvedAt     DateTime?           @map("approved_at") @db.Timestamptz(6)
+  mappings       ShiftGroupMapping[]
+  policies       AttendancePolicy[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code, version])
+  @@unique([tenantId, code, effectiveFrom])
+  @@map("shift_groups")
+}
+
+model ShiftGroupMapping {
+  tenantId String     @map("tenant_id") @db.Uuid
+  groupId  String     @map("group_id") @db.Uuid
+  shiftId  String     @map("shift_id") @db.Uuid
+  group    ShiftGroup @relation(fields: [tenantId, groupId], references: [tenantId, id], onDelete: Restrict)
+  shift    Shift      @relation(fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, groupId, shiftId])
+  @@map("shift_group_mappings")
+}
+
+model AttendanceRuleMaster {
+  id             String             @id @default(uuid()) @db.Uuid
+  tenantId       String             @map("tenant_id") @db.Uuid
+  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code           String
+  name           String
+  version        Int
+  effectiveFrom  DateTime           @map("effective_from") @db.Date
+  config         Json
+  approvalStatus String             @default("PENDING") @map("approval_status")
+  createdBy      String             @map("created_by")
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  approvedBy     String?            @map("approved_by")
+  approvedAt     DateTime?          @map("approved_at") @db.Timestamptz(6)
+  policies       AttendancePolicy[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code, version])
+  @@unique([tenantId, code, effectiveFrom])
+  @@map("attendance_rule_masters")
+}
+
 model AttendancePolicy {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId], references:[id], onDelete:Restrict)
-  code String
-  name String
-  version Int
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  config Json
-  formulas Json
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  assignments AttendanceAssignment[]
-  @@unique([tenantId,id])
-  @@unique([tenantId,code,version])
-  @@unique([tenantId,code,effectiveFrom])
+  id             String                     @id @default(uuid()) @db.Uuid
+  tenantId       String                     @map("tenant_id") @db.Uuid
+  tenant         Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code           String
+  name           String
+  policyNumber   String?                    @map("policy_number")
+  approvalStatus String                     @default("PENDING") @map("approval_status")
+  approvedBy     String?                    @map("approved_by")
+  approvedAt     DateTime?                  @map("approved_at") @db.Timestamptz(6)
+  version        Int
+  effectiveFrom  DateTime                   @map("effective_from") @db.Date
+  config         Json
+  formulas       Json
+  createdBy      String                     @map("created_by")
+  createdAt      DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  assignments    AttendanceAssignment[]
+  approvalRoutes AttendanceReviewWorkflow[]
+  shiftGroupId   String?                    @map("shift_group_id") @db.Uuid
+  shiftGroup     ShiftGroup?                @relation(fields: [tenantId, shiftGroupId], references: [tenantId, id], onDelete: Restrict)
+  ruleId         String?                    @map("rule_id") @db.Uuid
+  rule           AttendanceRuleMaster?      @relation(fields: [tenantId, ruleId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code, version])
+  @@unique([tenantId, code, effectiveFrom])
   @@map("attendance_policies")
 }
+
 model AttendanceAssignment {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId], references:[id], onDelete:Restrict)
-  employeeId String @map("employee_id") @db.Uuid
-  employee Employee @relation(fields:[tenantId,employeeId],references:[tenantId,id],onDelete:Restrict)
-  policyId String @map("policy_id") @db.Uuid
-  policy AttendancePolicy @relation(fields:[tenantId,policyId],references:[tenantId,id],onDelete:Restrict)
-  shiftId String @map("shift_id") @db.Uuid
-  shift Shift @relation(fields:[tenantId,shiftId],references:[tenantId,id],onDelete:Restrict)
-  branchId String @map("branch_id") @db.Uuid
-  branch Branch @relation(fields:[tenantId,branchId],references:[tenantId,id],onDelete:Restrict)
-  punches AttendancePunch[]
-  version Int
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  shiftSnapshot Json @map("shift_snapshot")
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  daily AttendanceDaily[]
-  @@unique([tenantId,id])
-  @@unique([tenantId,employeeId,id])
-  @@unique([tenantId,employeeId,version])
-  @@unique([tenantId,employeeId,effectiveFrom])
+  id            String            @id @default(uuid()) @db.Uuid
+  tenantId      String            @map("tenant_id") @db.Uuid
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId    String            @map("employee_id") @db.Uuid
+  employee      Employee          @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  policyId      String            @map("policy_id") @db.Uuid
+  policy        AttendancePolicy  @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+  shiftId       String            @map("shift_id") @db.Uuid
+  shift         Shift             @relation(fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Restrict)
+  branchId      String            @map("branch_id") @db.Uuid
+  branch        Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  punches       AttendancePunch[]
+  version       Int
+  effectiveFrom DateTime          @map("effective_from") @db.Date
+  shiftSnapshot Json              @map("shift_snapshot")
+  createdBy     String            @map("created_by")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  daily         AttendanceDaily[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, employeeId, id])
+  @@unique([tenantId, employeeId, version])
+  @@unique([tenantId, employeeId, effectiveFrom])
   @@map("attendance_assignments")
 }
+
 model AttendancePunch {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
-  employeeId String @map("employee_id") @db.Uuid
-  employee Employee @relation(fields:[tenantId,employeeId],references:[tenantId,id],onDelete:Restrict)
-  assignmentId String @map("assignment_id") @db.Uuid
-  assignment AttendanceAssignment @relation(fields:[tenantId,employeeId,assignmentId],references:[tenantId,employeeId,id],onDelete:Restrict)
-  workDate DateTime @map("work_date") @db.Date
-  occurredAt DateTime @map("occurred_at") @db.Timestamptz(6)
-  direction String
-  source String
-  reason String
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,employeeId,occurredAt])
-  @@index([tenantId,employeeId,workDate])
+  id           String               @id @default(uuid()) @db.Uuid
+  tenantId     String               @map("tenant_id") @db.Uuid
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId   String               @map("employee_id") @db.Uuid
+  employee     Employee             @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  assignmentId String               @map("assignment_id") @db.Uuid
+  assignment   AttendanceAssignment @relation(fields: [tenantId, employeeId, assignmentId], references: [tenantId, employeeId, id], onDelete: Restrict)
+  workDate     DateTime             @map("work_date") @db.Date
+  occurredAt   DateTime             @map("occurred_at") @db.Timestamptz(6)
+  direction    String
+  source       String
+  reason       String
+  createdBy    String               @map("created_by")
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, employeeId, occurredAt])
+  @@index([tenantId, employeeId, workDate])
   @@map("attendance_punches")
 }
+
 model AttendanceCorrection {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
-  employeeId String @map("employee_id") @db.Uuid
-  employee Employee @relation(fields:[tenantId,employeeId],references:[tenantId,id],onDelete:Restrict)
-  workDate DateTime @map("work_date") @db.Date
-  punches Json
-  explicitAbsent Boolean @map("explicit_absent")
-  reason String
-  status String @default("PENDING")
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  reviewedBy String? @map("reviewed_by")
-  reviewedAt DateTime? @map("reviewed_at") @db.Timestamptz(6)
-  reviewReason String? @map("review_reason")
-  daily AttendanceDaily[]
-  @@unique([tenantId,id])
-  @@unique([tenantId,employeeId,workDate,id])
-  @@index([tenantId,employeeId,workDate,status])
+  id             String            @id @default(uuid()) @db.Uuid
+  tenantId       String            @map("tenant_id") @db.Uuid
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId     String            @map("employee_id") @db.Uuid
+  employee       Employee          @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  workDate       DateTime          @map("work_date") @db.Date
+  punches        Json
+  explicitAbsent Boolean           @map("explicit_absent")
+  reason         String
+  status         String            @default("PENDING")
+  createdBy      String            @map("created_by")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviewedBy     String?           @map("reviewed_by")
+  reviewedAt     DateTime?         @map("reviewed_at") @db.Timestamptz(6)
+  reviewReason   String?           @map("review_reason")
+  daily          AttendanceDaily[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, employeeId, workDate, id])
+  @@index([tenantId, employeeId, workDate, status])
   @@map("attendance_corrections")
 }
+
 model AttendanceDaily {
   verifications AttendanceVerification[]
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
-  employeeId String @map("employee_id") @db.Uuid
-  employee Employee @relation(fields:[tenantId,employeeId],references:[tenantId,id],onDelete:Restrict)
-  assignmentId String @map("assignment_id") @db.Uuid
-  assignment AttendanceAssignment @relation(fields:[tenantId,employeeId,assignmentId],references:[tenantId,employeeId,id],onDelete:Restrict)
-  correctionId String? @map("correction_id") @db.Uuid
-  correction AttendanceCorrection? @relation(fields:[tenantId,employeeId,workDate,correctionId],references:[tenantId,employeeId,workDate,id],onDelete:Restrict)
-  workDate DateTime @map("work_date") @db.Date
-  revision Int
-  status String
-  result Json
-  trace Json
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,employeeId,workDate,revision])
-  @@unique([tenantId,employeeId,workDate,id])
-  @@index([tenantId,workDate,employeeId])
+  id            String                   @id @default(uuid()) @db.Uuid
+  tenantId      String                   @map("tenant_id") @db.Uuid
+  tenant        Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId    String                   @map("employee_id") @db.Uuid
+  employee      Employee                 @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  assignmentId  String                   @map("assignment_id") @db.Uuid
+  assignment    AttendanceAssignment     @relation(fields: [tenantId, employeeId, assignmentId], references: [tenantId, employeeId, id], onDelete: Restrict)
+  correctionId  String?                  @map("correction_id") @db.Uuid
+  correction    AttendanceCorrection?    @relation(fields: [tenantId, employeeId, workDate, correctionId], references: [tenantId, employeeId, workDate, id], onDelete: Restrict)
+  workDate      DateTime                 @map("work_date") @db.Date
+  revision      Int
+  status        String
+  result        Json
+  trace         Json
+  createdBy     String                   @map("created_by")
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, employeeId, workDate, revision])
+  @@unique([tenantId, employeeId, workDate, id])
+  @@index([tenantId, workDate, employeeId])
   @@map("attendance_daily")
 }
 
 model AttendanceVerification {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
-  employeeId String @map("employee_id") @db.Uuid
-  workDate DateTime @map("work_date") @db.Date
-  dailyId String @map("daily_id") @db.Uuid
-  daily AttendanceDaily @relation(fields:[tenantId,employeeId,workDate,dailyId],references:[tenantId,employeeId,workDate,id],onDelete:Restrict)
-  sequence Int
-  status String
-  reason String
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,dailyId,sequence])
+  id         String          @id @default(uuid()) @db.Uuid
+  tenantId   String          @map("tenant_id") @db.Uuid
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId String          @map("employee_id") @db.Uuid
+  workDate   DateTime        @map("work_date") @db.Date
+  dailyId    String          @map("daily_id") @db.Uuid
+  daily      AttendanceDaily @relation(fields: [tenantId, employeeId, workDate, dailyId], references: [tenantId, employeeId, workDate, id], onDelete: Restrict)
+  sequence   Int
+  status     String
+  reason     String
+  createdBy  String          @map("created_by")
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, dailyId, sequence])
   @@map("attendance_verifications")
 }
+
 model AttendanceReviewWorkflow {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
-  name String
-  version Int
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  stages Json
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  reviews AttendanceMonthReview[]
-  @@unique([tenantId,id])
-  @@unique([tenantId,version])
-  @@unique([tenantId,effectiveFrom])
+  id            String                  @id @default(uuid()) @db.Uuid
+  tenantId      String                  @map("tenant_id") @db.Uuid
+  tenant        Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name          String
+  version       Int
+  effectiveFrom DateTime                @map("effective_from") @db.Date
+  stages        Json
+  createdBy     String                  @map("created_by")
+  createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviews       AttendanceMonthReview[]
+  policyId      String?                 @map("policy_id") @db.Uuid
+  policy        AttendancePolicy?       @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, version])
+  @@unique([tenantId, policyId])
   @@map("attendance_review_workflows")
 }
+
 model AttendanceMonthReview {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
-  employeeId String @map("employee_id") @db.Uuid
-  employee Employee @relation(fields:[tenantId,employeeId],references:[tenantId,id],onDelete:Restrict)
-  workflowId String @map("workflow_id") @db.Uuid
-  workflow AttendanceReviewWorkflow @relation(fields:[tenantId,workflowId],references:[tenantId,id],onDelete:Restrict)
-  monthStart DateTime @map("month_start") @db.Date
-  monthEnd DateTime @map("month_end") @db.Date
-  version Int
-  status String @default("SUBMITTED")
-  stageIndex Int @default(0) @map("stage_index")
-  stageCount Int @map("stage_count")
-  data Json
-  digest String
-  createdBy String @map("created_by")
-  createdActorId String @map("created_actor_id")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  approvedBy String? @map("approved_by")
-  approvedAt DateTime? @map("approved_at") @db.Timestamptz(6)
-  lockedBy String? @map("locked_by")
-  lockedAt DateTime? @map("locked_at") @db.Timestamptz(6)
-  reopenedBy String? @map("reopened_by")
-  reopenedAt DateTime? @map("reopened_at") @db.Timestamptz(6)
-  decisions AttendanceReviewDecision[]
-  snapshot AttendanceSnapshot?
-  @@unique([tenantId,id])
-  @@unique([tenantId,employeeId,monthStart,id], map:"attendance_review_employee_month_id_key")
-  @@unique([tenantId,employeeId,monthStart,version], map:"attendance_review_employee_month_version_key")
-  @@index([tenantId,employeeId,monthStart,status])
+  id             String                     @id @default(uuid()) @db.Uuid
+  tenantId       String                     @map("tenant_id") @db.Uuid
+  tenant         Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId     String                     @map("employee_id") @db.Uuid
+  employee       Employee                   @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  workflowId     String                     @map("workflow_id") @db.Uuid
+  workflow       AttendanceReviewWorkflow   @relation(fields: [tenantId, workflowId], references: [tenantId, id], onDelete: Restrict)
+  monthStart     DateTime                   @map("month_start") @db.Date
+  monthEnd       DateTime                   @map("month_end") @db.Date
+  version        Int
+  status         String                     @default("SUBMITTED")
+  stageIndex     Int                        @default(0) @map("stage_index")
+  stageCount     Int                        @map("stage_count")
+  data           Json
+  digest         String
+  createdBy      String                     @map("created_by")
+  createdActorId String                     @map("created_actor_id")
+  createdAt      DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  approvedBy     String?                    @map("approved_by")
+  approvedAt     DateTime?                  @map("approved_at") @db.Timestamptz(6)
+  lockedBy       String?                    @map("locked_by")
+  lockedAt       DateTime?                  @map("locked_at") @db.Timestamptz(6)
+  reopenedBy     String?                    @map("reopened_by")
+  reopenedAt     DateTime?                  @map("reopened_at") @db.Timestamptz(6)
+  decisions      AttendanceReviewDecision[]
+  snapshot       AttendanceSnapshot?
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, employeeId, monthStart, id], map: "attendance_review_employee_month_id_key")
+  @@unique([tenantId, employeeId, monthStart, version], map: "attendance_review_employee_month_version_key")
+  @@index([tenantId, employeeId, monthStart, status])
   @@map("attendance_month_reviews")
 }
+
 model AttendanceReviewDecision {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  reviewId String @map("review_id") @db.Uuid
-  review AttendanceMonthReview @relation(fields:[tenantId,reviewId],references:[tenantId,id],onDelete:Restrict)
-  sequence Int
-  stageIndex Int @map("stage_index")
-  action String
-  actorUserId String @map("actor_user_id")
-  actorId String @map("actor_id")
-  reason String
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,reviewId,sequence])
+  id          String                @id @default(uuid()) @db.Uuid
+  tenantId    String                @map("tenant_id") @db.Uuid
+  reviewId    String                @map("review_id") @db.Uuid
+  review      AttendanceMonthReview @relation(fields: [tenantId, reviewId], references: [tenantId, id], onDelete: Restrict)
+  sequence    Int
+  stageIndex  Int                   @map("stage_index")
+  action      String
+  actorUserId String                @map("actor_user_id")
+  actorId     String                @map("actor_id")
+  reason      String
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, reviewId, sequence])
   @@map("attendance_review_decisions")
 }
+
 model AttendanceSnapshot {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
-  employeeId String @map("employee_id") @db.Uuid
-  monthStart DateTime @map("month_start") @db.Date
-  reviewId String @map("review_id") @db.Uuid
-  review AttendanceMonthReview @relation(fields:[tenantId,employeeId,monthStart,reviewId],references:[tenantId,employeeId,monthStart,id],onDelete:Restrict)
-  data Json
-  approvalHistory Json @map("approval_history")
-  digest String
-  approvedBy String @map("approved_by")
-  approvedAt DateTime @map("approved_at") @db.Timestamptz(6)
-  payrollUsages AttendancePayrollUsage[]
-  @@unique([tenantId,id])
-  @@unique([tenantId,reviewId])
-  @@unique([tenantId,employeeId,monthStart,reviewId])
+  id              String                   @id @default(uuid()) @db.Uuid
+  tenantId        String                   @map("tenant_id") @db.Uuid
+  tenant          Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employeeId      String                   @map("employee_id") @db.Uuid
+  monthStart      DateTime                 @map("month_start") @db.Date
+  reviewId        String                   @map("review_id") @db.Uuid
+  review          AttendanceMonthReview    @relation(fields: [tenantId, employeeId, monthStart, reviewId], references: [tenantId, employeeId, monthStart, id], onDelete: Restrict)
+  data            Json
+  approvalHistory Json                     @map("approval_history")
+  digest          String
+  approvedBy      String                   @map("approved_by")
+  approvedAt      DateTime                 @map("approved_at") @db.Timestamptz(6)
+  payrollUsages   AttendancePayrollUsage[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, reviewId])
+  @@unique([tenantId, employeeId, monthStart, reviewId])
   @@map("attendance_snapshots")
 }
+
 model AttendancePayrollUsage {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
-  snapshotId String @map("snapshot_id") @db.Uuid
-  snapshot AttendanceSnapshot @relation(fields:[tenantId,snapshotId],references:[tenantId,id],onDelete:Restrict)
-  payrollReference String @map("payroll_reference")
-  finalizedAt DateTime @default(now()) @map("finalized_at") @db.Timestamptz(6)
-  linkedBy String @map("linked_by")
-  @@unique([tenantId,snapshotId,payrollReference])
+  id               String             @id @default(uuid()) @db.Uuid
+  tenantId         String             @map("tenant_id") @db.Uuid
+  tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  snapshotId       String             @map("snapshot_id") @db.Uuid
+  snapshot         AttendanceSnapshot @relation(fields: [tenantId, snapshotId], references: [tenantId, id], onDelete: Restrict)
+  payrollReference String             @map("payroll_reference")
+  finalizedAt      DateTime           @default(now()) @map("finalized_at") @db.Timestamptz(6)
+  linkedBy         String             @map("linked_by")
+
+  @@unique([tenantId, snapshotId, payrollReference])
   @@map("attendance_payroll_usages")
 }
 
 model PayrollPeriod {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  month String
-  statutoryReview String @map("statutory_review")
-  requiredCodes String[] @map("required_codes")
-  reason String
-  createdBy String @map("created_by")
-  @@unique([tenantId,month])
-  @@unique([tenantId,id])
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  month           String
+  statutoryReview String   @map("statutory_review")
+  requiredCodes   String[] @map("required_codes")
+  reason          String
+  createdBy       String   @map("created_by")
+
+  @@unique([tenantId, month])
+  @@unique([tenantId, id])
   @@map("payroll_periods")
 }
+
 model PayrollAdjustment {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  employeeId String @map("employee_id") @db.Uuid
-  periodId String @map("period_id") @db.Uuid
+  id                String  @id @default(uuid()) @db.Uuid
+  tenantId          String  @map("tenant_id") @db.Uuid
+  employeeId        String  @map("employee_id") @db.Uuid
+  periodId          String  @map("period_id") @db.Uuid
   sourceFinalizedId String? @map("source_finalized_id") @db.Uuid
-  kind String
-  amount Decimal @db.Decimal(30,6)
-  reason String
-  status String @default("PENDING")
-  createdBy String @map("created_by")
-  reviewedBy String? @map("reviewed_by")
-  @@index([tenantId,periodId,employeeId])
+  kind              String
+  amount            Decimal @db.Decimal(30, 6)
+  reason            String
+  status            String  @default("PENDING")
+  createdBy         String  @map("created_by")
+  reviewedBy        String? @map("reviewed_by")
+
+  @@index([tenantId, periodId, employeeId])
   @@map("payroll_adjustments")
 }
+
 model PayrollDraft {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  employeeId String @map("employee_id") @db.Uuid
-  periodId String @map("period_id") @db.Uuid
-  snapshotId String @map("snapshot_id") @db.Uuid
-  revision Int
-  data Json
-  digest String
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,periodId,employeeId,revision],map:"payroll_draft_revision")
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  employeeId String   @map("employee_id") @db.Uuid
+  periodId   String   @map("period_id") @db.Uuid
+  snapshotId String   @map("snapshot_id") @db.Uuid
+  revision   Int
+  data       Json
+  digest     String
+  createdBy  String   @map("created_by")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, periodId, employeeId, revision], map: "payroll_draft_revision")
   @@map("payroll_drafts")
 }
+
 model PayrollStatRule {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  periodId String @map("period_id") @db.Uuid
-  employeeId String @map("employee_id") @db.Uuid
-  formulaId String @map("formula_id") @db.Uuid
-  category String
-  bindings Json
-  evidence String
-  createdBy String @map("created_by")
+  id         String  @id @default(uuid()) @db.Uuid
+  tenantId   String  @map("tenant_id") @db.Uuid
+  periodId   String  @map("period_id") @db.Uuid
+  employeeId String  @map("employee_id") @db.Uuid
+  formulaId  String  @map("formula_id") @db.Uuid
+  category   String
+  bindings   Json
+  evidence   String
+  createdBy  String  @map("created_by")
   verifiedBy String? @map("verified_by")
-  @@unique([tenantId,periodId,employeeId,formulaId],map:"payroll_employee_stat_rule")
+
+  @@unique([tenantId, periodId, employeeId, formulaId], map: "payroll_employee_stat_rule")
   @@map("payroll_stat_rules")
 }
 
 model PayrollWorkflow {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  version Int
-  effectiveMonth String @map("effective_month")
-  stages Json
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,id])
-  @@unique([tenantId,version])
-  @@index([tenantId,effectiveMonth])
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  version        Int
+  effectiveMonth String   @map("effective_month")
+  stages         Json
+  createdBy      String   @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, version])
+  @@index([tenantId, effectiveMonth])
   @@map("payroll_workflows")
 }
+
 model PayrollReview {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  periodId String @map("period_id") @db.Uuid
-  employeeId String @map("employee_id") @db.Uuid
-  draftId String @map("draft_id") @db.Uuid
-  workflowId String @map("workflow_id") @db.Uuid
-  version Int
-  stageIndex Int @default(0) @map("stage_index")
-  status String @default("SUBMITTED")
-  digest String
-  createdBy String @map("created_by")
-  createdActorId String @map("created_actor_id")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,id])
-  @@unique([tenantId,periodId,employeeId,version],map:"payroll_review_version")
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  periodId       String   @map("period_id") @db.Uuid
+  employeeId     String   @map("employee_id") @db.Uuid
+  draftId        String   @map("draft_id") @db.Uuid
+  workflowId     String   @map("workflow_id") @db.Uuid
+  version        Int
+  stageIndex     Int      @default(0) @map("stage_index")
+  status         String   @default("SUBMITTED")
+  digest         String
+  createdBy      String   @map("created_by")
+  createdActorId String   @map("created_actor_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, periodId, employeeId, version], map: "payroll_review_version")
   @@map("payroll_reviews")
 }
+
 model PayrollDecision {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  reviewId String @map("review_id") @db.Uuid
-  sequence Int
-  stageIndex Int @map("stage_index")
-  action String
-  actorId String @map("actor_id")
-  actorUserId String @map("actor_user_id")
-  reason String
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,reviewId,sequence])
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  reviewId    String   @map("review_id") @db.Uuid
+  sequence    Int
+  stageIndex  Int      @map("stage_index")
+  action      String
+  actorId     String   @map("actor_id")
+  actorUserId String   @map("actor_user_id")
+  reason      String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, reviewId, sequence])
   @@map("payroll_decisions")
 }
+
 model FinalizedPayroll {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  periodId String @map("period_id") @db.Uuid
-  employeeId String @map("employee_id") @db.Uuid
-  reviewId String @map("review_id") @db.Uuid
-  draftId String @map("draft_id") @db.Uuid
-  snapshotId String @map("snapshot_id") @db.Uuid
-  data Json
-  digest String
-  approvalHistory Json @map("approval_history")
-  finalizedBy String @map("finalized_by")
-  finalizedAt DateTime @default(now()) @map("finalized_at") @db.Timestamptz(6)
-  @@unique([tenantId,id])
-  @@unique([tenantId,periodId,employeeId],map:"payroll_final_employee_period")
-  @@unique([tenantId,reviewId])
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  periodId        String   @map("period_id") @db.Uuid
+  employeeId      String   @map("employee_id") @db.Uuid
+  reviewId        String   @map("review_id") @db.Uuid
+  draftId         String   @map("draft_id") @db.Uuid
+  snapshotId      String   @map("snapshot_id") @db.Uuid
+  data            Json
+  digest          String
+  approvalHistory Json     @map("approval_history")
+  finalizedBy     String   @map("finalized_by")
+  finalizedAt     DateTime @default(now()) @map("finalized_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, periodId, employeeId], map: "payroll_final_employee_period")
+  @@unique([tenantId, reviewId])
   @@map("finalized_payroll")
 }
+
 model PayrollReversal {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  finalizedId String @map("finalized_id") @db.Uuid
-  reason String
-  createdBy String @map("created_by")
-  status String @default("PENDING")
-  reviewedBy String? @map("reviewed_by")
-  reviewedAt DateTime? @map("reviewed_at") @db.Timestamptz(6)
-  reversalData Json? @map("reversal_data")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@index([tenantId,finalizedId])
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  finalizedId  String    @map("finalized_id") @db.Uuid
+  reason       String
+  createdBy    String    @map("created_by")
+  status       String    @default("PENDING")
+  reviewedBy   String?   @map("reviewed_by")
+  reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reversalData Json?     @map("reversal_data")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([tenantId, finalizedId])
   @@map("payroll_reversals")
 }
+
 model PayrollPeriodLock {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  periodId String @map("period_id") @db.Uuid
-  createdBy String @map("created_by")
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  periodId  String   @map("period_id") @db.Uuid
+  createdBy String   @map("created_by")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,periodId])
+
+  @@unique([tenantId, periodId])
   @@map("payroll_period_locks")
 }
 
 model PayrollOutputContext {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  finalizedId String @map("finalized_id") @db.Uuid
-  employeeCode String @map("employee_code")
-  employeeName String @map("employee_name")
-  branchName String @map("branch_name")
-  bankName String? @map("bank_name")
-  bankCiphertext String? @map("bank_ciphertext")
-  maskedAccount String? @map("masked_account")
-  source String
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,finalizedId])
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  finalizedId    String   @map("finalized_id") @db.Uuid
+  employeeCode   String   @map("employee_code")
+  employeeName   String   @map("employee_name")
+  branchName     String   @map("branch_name")
+  bankName       String?  @map("bank_name")
+  bankCiphertext String?  @map("bank_ciphertext")
+  maskedAccount  String?  @map("masked_account")
+  source         String
+  createdBy      String   @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, finalizedId])
   @@map("payroll_output_contexts")
 }
+
 model PayslipBranding {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  version Int
-  companyName String @map("company_name")
-  subtitle String
-  address String
-  accent String
-  footer String
-  logoId String? @map("logo_id") @db.Uuid
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  @@unique([tenantId,id])
-  @@unique([tenantId,version])
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  version     Int
+  companyName String   @map("company_name")
+  subtitle    String
+  address     String
+  accent      String
+  footer      String
+  logoId      String?  @map("logo_id") @db.Uuid
+  createdBy   String   @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, version])
   @@map("payslip_branding")
 }
+
 model Payslip {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  finalizedId String @map("finalized_id") @db.Uuid
-  brandingId String @map("branding_id") @db.Uuid
-  version Int
-  status String @default("DRAFT")
-  fileId String @map("file_id") @db.Uuid
-  filename String
-  size Int
-  fileDigest String @map("file_digest")
-  payrollDigest String @map("payroll_digest")
-  createdBy String @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  reviewedBy String? @map("reviewed_by")
-  reviewedAt DateTime? @map("reviewed_at") @db.Timestamptz(6)
-  reviewReason String? @map("review_reason")
-  publishedBy String? @map("published_by")
-  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
-  @@unique([tenantId,finalizedId,version])
-  @@unique([tenantId,fileId])
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  finalizedId   String    @map("finalized_id") @db.Uuid
+  brandingId    String    @map("branding_id") @db.Uuid
+  version       Int
+  status        String    @default("DRAFT")
+  fileId        String    @map("file_id") @db.Uuid
+  filename      String
+  size          Int
+  fileDigest    String    @map("file_digest")
+  payrollDigest String    @map("payroll_digest")
+  createdBy     String    @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviewedBy    String?   @map("reviewed_by")
+  reviewedAt    DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reviewReason  String?   @map("review_reason")
+  publishedBy   String?   @map("published_by")
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, finalizedId, version])
+  @@unique([tenantId, fileId])
   @@map("payslips")
 }

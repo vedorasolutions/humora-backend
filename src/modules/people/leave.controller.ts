@@ -47,6 +47,18 @@ export class LeaveController {
   @Post('policies') publish(@Principal() p: Actor, @Body() b: Input) {
     return this.service.publish(p, b);
   }
+  @Post('policies/:id/approve') approvePolicy(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+  ) {
+    return this.service.decidePolicy(p, id, true);
+  }
+  @Post('policies/:id/reject') rejectPolicy(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+  ) {
+    return this.service.decidePolicy(p, id, false);
+  }
   @Post('assignments') configure(@Principal() p: Actor, @Body() b: Input) {
     return this.service.configure(p, b);
   }
@@ -55,6 +67,48 @@ export class LeaveController {
   }
   @Post('preview') preview(@Principal() p: Actor, @Body() b: Input) {
     return this.service.apply(p, b, true);
+  }
+  @Get('accrual-requests') accrualRequests(@Principal() p: Actor) {
+    return this.service.accrualRequests(p);
+  }
+  @Post('accrual-requests/:id/decision') decideAccrual(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+    @Body() b: Input,
+  ) {
+    return this.service.decideAccrual(p, id, b);
+  }
+  @Get('conversions') conversions(@Principal() p: Actor) {
+    return this.service.conversions(p);
+  }
+  @Post('conversions') requestConversion(
+    @Principal() p: Actor,
+    @Body() b: Input,
+  ) {
+    return this.service.requestConversion(p, b);
+  }
+  @Post('conversions/:id/decision') decideConversion(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+    @Body() b: Input,
+  ) {
+    return this.service.decideConversion(p, id, b);
+  }
+  @Get('encashments') encashments(@Principal() p: Actor) {
+    return this.service.encashments(p);
+  }
+  @Post('encashments') requestEncashment(
+    @Principal() p: Actor,
+    @Body() b: Input,
+  ) {
+    return this.service.requestEncashment(p, b);
+  }
+  @Post('encashments/:id/decision') decideEncashment(
+    @Principal() p: Actor,
+    @Param('id') id: string,
+    @Body() b: Input,
+  ) {
+    return this.service.decideEncashment(p, id, b);
   }
   @Post('applications') @UseInterceptors(upload()) apply(
     @Principal() p: Actor,

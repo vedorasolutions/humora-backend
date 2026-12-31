@@ -647,6 +647,9 @@ afterAll(async () => {
         'attendance_punches',
         'attendance_assignments',
         'attendance_policies',
+        'attendance_rule_masters',
+        'shift_group_mappings',
+        'shift_groups',
       ]) {
         await migrationPool.query(
           'DELETE FROM public.' + table + ' WHERE tenant_id = $1',
@@ -851,6 +854,134 @@ afterAll(async () => {
 });
 
 describe('Tenant-bound Better Auth OTP', () => {
+  it('stores employee telephone numbers and address master selections', async () => {
+    const permissions = [
+      'tenant.employees.read',
+      'tenant.employees.manage',
+      'tenant.organization.manage',
+    ];
+    await migrationPool!.query(
+      `INSERT INTO public.tenant_role_permissions
+        (tenant_id,role_id,permission_code,permission_scope,created_at)
+        SELECT $1,$2,permission,'TENANT',now()
+        FROM unnest($3::text[]) permission`,
+      [activeTenantId, activeRoleId, permissions],
+    );
+    let employeeId: string | undefined;
+    try {
+      await requestOtp(activeEmail, activeTenantSlug);
+      const cookie = sessionCookieHeader(
+        await signIn(activeEmail, await readOtp(activeEmail), activeTenantSlug),
+      );
+      const api = request(app!.getHttpServer());
+      const locationPath = '/api/v1/organization/employee-lookups/';
+      const createLocation = async (kind: string, body: object) =>
+        (
+          await api
+            .post(locationPath + kind)
+            .set('Cookie', cookie)
+            .send(body)
+            .expect(201)
+        ).body.id as string;
+      const countryId = await createLocation('countries', {
+        name: 'India',
+        code: 'IN',
+      });
+      const stateId = await createLocation('states', {
+        name: 'Delhi',
+        code: 'DL',
+        parentId: countryId,
+      });
+      const cityId = await createLocation('cities', {
+        name: 'New Delhi',
+        code: 'ND',
+        parentId: stateId,
+      });
+      const telephoneNumbers = ['01123456789', '+912223456789'];
+      const form = {
+        firstName: 'Address Test',
+        mobile: '9876543210',
+        branchId: activeBranchId,
+        joiningDate: '2020-01-01',
+        countryId,
+        stateId,
+        cityId,
+        postalCode: '110001',
+        currentAddress: 'Example address',
+        telephoneNumbers: JSON.stringify(telephoneNumbers),
+      };
+      const employees = '/api/v1/employees';
+      const post = (fields: object) =>
+        api
+          .post(employees)
+          .set('Cookie', cookie)
+          .send({ payload: JSON.stringify(fields) });
+      await post({ ...form, mobile: '+919876543210' }).expect(400);
+      await post({ ...form, telephoneNumbers: JSON.stringify(['123']) }).expect(
+        400,
+      );
+      await post({ ...form, countryId: '' }).expect(400);
+      employeeId = (await post(form).expect(201)).body.id;
+      const path = employees + '/' + employeeId;
+      const detail = (await api.get(path).set('Cookie', cookie).expect(200))
+        .body;
+      expect(detail.telephoneNumbers).toEqual(telephoneNumbers);
+      expect(detail.country.name).toBe('India');
+      expect(detail.state.name).toBe('Delhi');
+      expect(detail.city.name).toBe('New Delhi');
+      const directory = (
+        await api.get(employees).set('Cookie', cookie).expect(200)
+      ).body;
+      expect(directory).toContainEqual(
+        expect.objectContaining({
+          id: employeeId,
+          telephoneNumbers,
+          country: expect.objectContaining({ id: countryId, name: 'India' }),
+        }),
+      );
+      await api
+        .delete(locationPath + 'cities/' + cityId)
+        .set('Cookie', cookie)
+        .expect(409);
+      await api
+        .put(path)
+        .set('Cookie', cookie)
+        .send({
+          payload: JSON.stringify({
+            ...form,
+            revision: '1',
+            telephoneNumbers: '[]',
+          }),
+        })
+        .expect(200);
+      expect(
+        (await api.get(path).set('Cookie', cookie).expect(200)).body
+          .telephoneNumbers,
+      ).toEqual([]);
+      await api.delete(path).set('Cookie', cookie).expect(200);
+      employeeId = undefined;
+    } finally {
+      if (employeeId) {
+        await migrationPool!.query(
+          'DELETE FROM public.employment_events WHERE tenant_id=$1 AND employee_id=$2',
+          [activeTenantId, employeeId],
+        );
+        await migrationPool!.query(
+          'DELETE FROM public.employees WHERE tenant_id=$1 AND id=$2',
+          [activeTenantId, employeeId],
+        );
+      }
+      await migrationPool!.query(
+        'DELETE FROM public.tenant_role_permissions WHERE tenant_id=$1 AND role_id=$2 AND permission_code=ANY($3::text[])',
+        [activeTenantId, activeRoleId, permissions],
+      );
+      await migrationPool!.query(
+        "DELETE FROM public.tenant_settings WHERE tenant_id=$1 AND (key='employee_code' OR key LIKE 'employee_lookup:%')",
+        [activeTenantId],
+      );
+    }
+  });
+
   it('seeds the formula catalogue and enforces version lifecycle and tenant isolation', async () => {
     await requestOtp(activeEmail, activeTenantSlug);
     const cookie = sessionCookieHeader(
@@ -861,7 +992,7 @@ describe('Tenant-bound Better Auth OTP', () => {
       .get('/api/v1/formulas')
       .set('Cookie', cookie)
       .expect(200);
-    expect(library.body.templates).toHaveLength(84);
+    expect(library.body.templates).toHaveLength(85);
     expect(
       library.body.templates.filter((t: { statutory: boolean }) => t.statutory),
     ).toHaveLength(13);
@@ -2078,8 +2209,12 @@ describe('Tenant-bound Better Auth OTP', () => {
       [leaveTypeId, activeTenantId],
     );
     await migrationPool!.query(
-      `INSERT INTO leave_policy(id,tenant_id,name) VALUES($1,$2,'Attendance fixture')`,
+      `INSERT INTO leave_policy(id,tenant_id,name,created_by) VALUES($1,$2,'Attendance fixture','fixture-author')`,
       [leavePolicyId, activeTenantId],
+    );
+    await migrationPool!.query(
+      `UPDATE leave_policy SET approval_status='APPROVED',approved_by='fixture-reviewer',approved_at=now() WHERE id=$1`,
+      [leavePolicyId],
     );
     await migrationPool!.query(
       `INSERT INTO leave_application(id,tenant_id,"employeeId",cycle,"policyId","typeId",snapshot,start,"end",part,days,reason,status,cancelling,actor)
@@ -2100,8 +2235,38 @@ describe('Tenant-bound Better Auth OTP', () => {
       VALUES(gen_random_uuid(),$1,$2,$3,'2026-12-03','AM'),(gen_random_uuid(),$1,$2,$3,'2026-12-03','PM'),(gen_random_uuid(),$1,$2,$4,'2026-12-04','AM')`,
       [activeTenantId, employeeId, fullLeaveId, halfLeaveId],
     );
+    const shiftGroup = (
+      await post('/shift-groups', {
+        code: 'NIGHT_GROUP',
+        name: 'Night group',
+        description: 'Fixture',
+        effectiveFrom: '2026-12-01',
+        branchIds: [managerBranchId, activeBranchId],
+        shiftIds: [shiftId],
+        defaultShiftId: shiftId,
+        active: true,
+      }).expect(201)
+    ).body;
+    await post('/shift-groups/' + shiftGroup.id + '/approve', {}).expect(403);
+    await migrationPool!.query(
+      `UPDATE shift_groups SET approval_status='APPROVED',approved_by='fixture-reviewer',approved_at=now() WHERE id=$1`,
+      [shiftGroup.id],
+    );
+    const attendanceRule = (
+      await post('/rules', {
+        code: 'NIGHT_RULE',
+        name: 'Night rule',
+        effectiveFrom: '2026-12-01',
+        config: attendanceConfig,
+      }).expect(201)
+    ).body;
+    await post('/rules/' + attendanceRule.id + '/approve', {}).expect(403);
+    await migrationPool!.query(
+      `UPDATE attendance_rule_masters SET approval_status='APPROVED',approved_by='fixture-reviewer',approved_at=now() WHERE id=$1`,
+      [attendanceRule.id],
+    );
     const policyBody = {
-      code: 'NIGHT',
+      policyNumber: 'NIGHT',
       name: 'Night policy',
       effectiveFrom: '2026-12-01',
       config: attendanceConfig,
@@ -2112,7 +2277,18 @@ describe('Tenant-bound Better Auth OTP', () => {
       ...policyBody,
       config: { ...attendanceConfig, lateGraceMinutes: 30 },
     }).expect(400);
-    const policy = (await post('/policies', policyBody).expect(201)).body;
+    const policy = (
+      await post('/policies', {
+        ...policyBody,
+        ruleId: attendanceRule.id,
+        shiftGroupId: shiftGroup.id,
+      }).expect(201)
+    ).body;
+    await post('/policies/' + policy.id + '/approve', {}).expect(403);
+    await migrationPool!.query(
+      `UPDATE attendance_policies SET approval_status='APPROVED',approved_by='fixture-reviewer',approved_at=now() WHERE id=$1`,
+      [policy.id],
+    );
     const assignment = (
       await post('/assignments', {
         employeeId,

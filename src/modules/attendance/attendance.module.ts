@@ -39,11 +39,72 @@ export class AttendanceController {
   list(@Principal() actor: Actor) {
     return this.service.list(actor);
   }
+  @Post('shift-groups')
+  @Need('tenant.attendance.manage')
+  createShiftGroup(
+    @Principal() actor: Actor,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.service.createShiftGroup(actor, body);
+  }
+  @Post('shift-groups/:id/approve')
+  @Need('tenant.attendance.approve')
+  approveShiftGroup(
+    @Principal() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.decideShiftGroup(actor, id, true);
+  }
+  @Post('shift-groups/:id/reject')
+  @Need('tenant.attendance.approve')
+  rejectShiftGroup(
+    @Principal() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.decideShiftGroup(actor, id, false);
+  }
+  @Post('rules')
+  @Need('tenant.attendance.manage')
+  createRule(@Principal() actor: Actor, @Body() body: PolicyBody) {
+    return this.service.createRule(actor, body);
+  }
+  @Post('rules/:id/approve')
+  @Need('tenant.attendance.approve')
+  approveRule(
+    @Principal() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.decideRule(actor, id, true);
+  }
+  @Post('rules/:id/reject')
+  @Need('tenant.attendance.approve')
+  rejectRule(
+    @Principal() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.decideRule(actor, id, false);
+  }
   @Post('policies')
   @Need('tenant.attendance.manage')
   @Header('Cache-Control', 'private, no-store')
   policy(@Principal() actor: Actor, @Body() body: PolicyBody) {
     return this.service.createPolicy(actor, body);
+  }
+  @Post('policies/:id/approve')
+  @Need('tenant.attendance.approve')
+  approvePolicy(
+    @Principal() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.decidePolicy(actor, id, true);
+  }
+  @Post('policies/:id/reject')
+  @Need('tenant.attendance.approve')
+  rejectPolicy(
+    @Principal() actor: Actor,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.decidePolicy(actor, id, false);
   }
   @Post('assignments')
   @Need('tenant.attendance.manage')

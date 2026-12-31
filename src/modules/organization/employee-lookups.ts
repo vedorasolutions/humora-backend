@@ -128,6 +128,20 @@ export async function saveEmployeeLookup(
     );
     if (!parent || (!parent.active && old?.parentId !== parent.id))
       throw new BadRequestException('Select an active parent location.');
+    if (
+      old &&
+      old.parentId !== input.parentId &&
+      (await tx.employee.count({
+        where: {
+          tenantId,
+          profile: {
+            path: [kind === 'states' ? 'stateId' : 'cityId'],
+            equals: old.id,
+          },
+        },
+      }))
+    )
+      throw new ConflictException('Location is assigned to employees.');
   } else if (input.parentId)
     throw new BadRequestException('This master has no parent location.');
 
@@ -199,22 +213,22 @@ export async function deleteEmployeeLookup(
     throw new ConflictException(
       'Remove dependent locations before deleting this record.',
     );
+  const fields: Partial<Record<EmployeeLookupKind, string>> = {
+    'employee-categories': 'categoryId',
+    qualifications: 'qualificationId',
+    'bank-branches': 'bankBranchId',
+    countries: 'countryId',
+    states: 'stateId',
+    cities: 'cityId',
+  };
+  const field = fields[kind];
   if (
-    ['employee-categories', 'qualifications', 'bank-branches'].includes(kind)
-  ) {
-    const field =
-      kind === 'employee-categories'
-        ? 'categoryId'
-        : kind === 'bank-branches'
-          ? 'bankBranchId'
-          : 'qualificationId';
-    if (
-      await tx.employee.count({
-        where: { tenantId, profile: { path: [field], equals: id } },
-      })
-    )
-      throw new ConflictException('Master record is assigned to employees.');
-  }
+    field &&
+    (await tx.employee.count({
+      where: { tenantId, profile: { path: [field], equals: id } },
+    }))
+  )
+    throw new ConflictException('Master record is assigned to employees.');
   await write(
     tx,
     tenantId,

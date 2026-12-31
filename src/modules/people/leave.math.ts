@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { check, uuid } from './access.js';
+import { check, uuid, date } from './access.js';
 export const D = Prisma.Decimal;
 export const iso = (d: Date) => d.toISOString().slice(0, 10);
 const day = 86400000;
@@ -43,6 +43,56 @@ export function decimal(v: unknown) {
   return new D(v);
 }
 export type Input = Record<string, unknown>;
+function scopeIds(value: unknown, required: boolean) {
+  check(
+    Array.isArray(value) &&
+      value.length <= 500 &&
+      (!required || value.length > 0),
+    'Select applicable master records.',
+  );
+  const ids = value.map((id) => uuid(label(id)));
+  check(new Set(ids).size === ids.length, 'Duplicate policy scope selection.');
+  return ids;
+}
+function approvalStages(value: unknown) {
+  if (value === undefined) return undefined;
+  check(
+    Array.isArray(value) && value.length > 0 && value.length <= 20,
+    'Choose one to twenty approval levels.',
+  );
+  return value.map((stage) => {
+    check(stage && typeof stage === 'object', 'Invalid approval level.');
+    const primary = label(stage.primary, 256);
+    const fallback = label(stage.fallback ?? '', 256, true);
+    check(
+      primary !== fallback,
+      'Choose distinct primary and fallback approvers.',
+    );
+    return { primary, fallback };
+  });
+}
+function approvalBands(value: unknown) {
+  if (value === undefined) return undefined;
+  check(
+    Array.isArray(value) && value.length >= 1 && value.length <= 20,
+    'Configure one to twenty approval duration bands.',
+  );
+  let previous = new D(0);
+  return value.map((band, index) => {
+    check(band && typeof band === 'object', 'Invalid approval duration band.');
+    const maximum = band.maximum === null ? null : decimal(band.maximum);
+    check(
+      index === value.length - 1
+        ? maximum === null
+        : !!maximum && maximum.gt(previous),
+      'Duration bands must be ascending with the final band unrestricted.',
+    );
+    if (maximum) previous = maximum;
+    const stages = approvalStages(band.stages);
+    check(stages, 'Approval duration band requires approval levels.');
+    return { maximum: maximum?.toString() ?? null, stages };
+  });
+}
 export function parseRule(r: Input, allocated: boolean) {
   check(r && typeof r === 'object', 'Invalid rule.');
   const typeId = uuid(label(r.typeId)),
@@ -57,14 +107,46 @@ export function parseRule(r: Input, allocated: boolean) {
     advance = integer(r.advance),
     back = integer(r.back),
     prorate = flag(r.prorate);
+  const earned = [
+    'Working hours',
+    'Working days',
+    'Service duration',
+    'Overtime',
+    'Formula based',
+  ].includes(frequency);
+  const accrual = earned
+    ? {
+        threshold: decimal(r.earningThreshold).toString(),
+        quantity: decimal(r.earningQuantity).toString(),
+        proportional: flag(r.proportional),
+        includeHoliday: flag(r.includeHoliday),
+        includeWeeklyOff: flag(r.includeWeeklyOff),
+        includeOvertime:
+          r.includeOvertime === undefined ? false : flag(r.includeOvertime),
+        ...(frequency === 'Formula based'
+          ? { formulaVersionId: uuid(label(r.formulaVersionId)) }
+          : {}),
+        includePaidLeave:
+          r.includePaidLeave === undefined ? false : flag(r.includePaidLeave),
+      }
+    : undefined;
+  if (accrual)
+    check(
+      new D(accrual.threshold).gt(0) &&
+        new D(accrual.quantity).gt(0) &&
+        !prorate,
+      'Earned leave requires a positive ratio and no joining proration.',
+    );
   check(
-    ['Annual', 'Monthly'].includes(frequency) &&
+    (earned || ['Annual', 'Monthly', 'Manual'].includes(frequency)) &&
       ['Exact', 'Up', 'Down', 'Threshold'].includes(rounding),
     'Invalid allocation settings.',
   );
   check(
     allocated
-      ? annual.gt(0) && annual.lte(366)
+      ? frequency === 'Manual'
+        ? annual.eq(0) && !prorate
+        : annual.gt(0) && annual.lte(366)
       : annual.eq(0) &&
           !prorate &&
           frequency === 'Annual' &&
@@ -81,12 +163,151 @@ export function parseRule(r: Input, allocated: boolean) {
       (full ? max.gte(1) : max.eq('.5')),
     'Check day eligibility and duration limits.',
   );
+  const application =
+    r.advanceAllowed !== undefined
+      ? {
+          advanceAllowed: flag(r.advanceAllowed),
+          retrospectiveAllowed: flag(r.retrospectiveAllowed),
+          maxAdvanceDays:
+            r.maxAdvanceDays === undefined || r.maxAdvanceDays === ''
+              ? null
+              : integer(r.maxAdvanceDays),
+          cancellationAllowed: flag(r.cancellationAllowed),
+          negativeLimit:
+            r.negativeLimit === undefined || r.negativeLimit === ''
+              ? '0'
+              : decimal(r.negativeLimit).toString(),
+          maxApplications:
+            r.maxApplications === undefined || r.maxApplications === ''
+              ? null
+              : integer(r.maxApplications, 1, 366),
+          attachmentAfterDays:
+            r.attachmentAfterDays === undefined || r.attachmentAfterDays === ''
+              ? null
+              : decimal(r.attachmentAfterDays).toString(),
+        }
+      : undefined;
+  if (application) {
+    check(
+      new D(application.negativeLimit).gte(0) &&
+        (!application.attachmentAfterDays ||
+          new D(application.attachmentAfterDays).gt(0)),
+      'Invalid balance or attachment limit.',
+    );
+    check(
+      application.maxAdvanceDays === null ||
+        application.maxAdvanceDays >= advance,
+      'Advance window must cover minimum notice.',
+    );
+  }
   check(
-    !advance || !back,
+    !!application || !advance || !back,
     'Advance notice and backdating cannot both be required.',
   );
+  const conversion = r.conversionTargetId
+    ? {
+        targetTypeId: uuid(label(r.conversionTargetId)),
+        sourceQuantity: decimal(r.conversionSourceQuantity).toString(),
+        targetQuantity: decimal(r.conversionTargetQuantity).toString(),
+        maximum: r.conversionMaximum
+          ? decimal(r.conversionMaximum).toString()
+          : null,
+        employeeAllowed: flag(r.conversionEmployeeAllowed),
+        hrAllowed: flag(r.conversionHrAllowed),
+        approval: approvalStages(r.conversionApproval),
+      }
+    : undefined;
+  if (conversion) {
+    check(
+      allocated &&
+        typeId !== conversion.targetTypeId &&
+        new D(conversion.sourceQuantity).gt(0) &&
+        new D(conversion.targetQuantity).gt(0) &&
+        (!conversion.maximum || new D(conversion.maximum).gt(0)) &&
+        (conversion.employeeAllowed || conversion.hrAllowed) &&
+        conversion.approval,
+      'Invalid balance conversion configuration',
+    );
+  }
+  const carryForward =
+    r.carryForward === true
+      ? {
+          limit: decimal(r.carryForwardLimit).toString(),
+          expiryDays:
+            r.carryForwardExpiryDays === undefined ||
+            r.carryForwardExpiryDays === ''
+              ? null
+              : integer(r.carryForwardExpiryDays, 1, 366),
+        }
+      : undefined;
+  if (carryForward)
+    check(
+      allocated && new D(carryForward.limit).gt(0),
+      'Carry forward requires allocated leave and a positive limit.',
+    );
+  const encashment = r.encashmentEnabled
+    ? {
+        maximum: decimal(r.encashmentMaximum).toString(),
+        formulaVersionId: uuid(label(r.encashmentFormulaVersionId)),
+        employeeAllowed: flag(r.encashmentEmployeeAllowed),
+        hrAllowed: flag(r.encashmentHrAllowed),
+        approval: approvalStages(r.encashmentApproval),
+      }
+    : undefined;
+  if (encashment)
+    check(
+      allocated &&
+        new D(encashment.maximum).gt(0) &&
+        (encashment.employeeAllowed || encashment.hrAllowed) &&
+        encashment.approval,
+      'Invalid leave encashment configuration.',
+    );
+  const unusedTreatment = label(r.unusedTreatment || 'LAPSE') as
+    'LAPSE' | 'CARRY_FORWARD' | 'ENCASHMENT';
+  check(
+    ['LAPSE', 'CARRY_FORWARD', 'ENCASHMENT'].includes(unusedTreatment) &&
+      (unusedTreatment !== 'CARRY_FORWARD' || !!carryForward) &&
+      (unusedTreatment !== 'ENCASHMENT' || !!encashment),
+    'Unused leave treatment requires its matching policy.',
+  );
+  const accrualApproval = accrual
+    ? approvalStages(r.accrualApproval)
+    : undefined;
+  const scope =
+    r.branchIds !== undefined
+      ? {
+          branchIds: scopeIds(r.branchIds, true),
+          categoryIds: scopeIds(r.categoryIds, true),
+          departmentIds: scopeIds(r.departmentIds, false),
+          designationIds: scopeIds(r.designationIds, false),
+          gradeIds: scopeIds(r.gradeIds, false),
+          effectiveFrom: iso(date(label(r.effectiveFrom))),
+          effectiveTo: r.effectiveTo ? iso(date(label(r.effectiveTo))) : null,
+        }
+      : undefined;
+  if (scope?.effectiveTo)
+    check(
+      scope.effectiveFrom <= scope.effectiveTo,
+      'Policy end date must follow start.',
+    );
+  const applicationBands = approvalBands(r.applicationBands);
+  const cancellationBands = approvalBands(r.cancellationBands);
+  const applicationApproval = approvalStages(r.applicationApproval);
+  const cancellationApproval = approvalStages(r.cancellationApproval);
   return {
     typeId,
+    ...(application ? { application } : {}),
+    ...(scope ? { scope } : {}),
+    ...(conversion ? { conversion } : {}),
+    ...(encashment ? { encashment } : {}),
+    ...(carryForward ? { carryForward } : {}),
+    unusedTreatment,
+    ...(applicationBands ? { applicationBands } : {}),
+    ...(cancellationBands ? { cancellationBands } : {}),
+    ...(applicationApproval ? { applicationApproval } : {}),
+    ...(cancellationApproval ? { cancellationApproval } : {}),
+    ...(accrual ? { accrual } : {}),
+    ...(accrualApproval ? { accrualApproval } : {}),
     annual: annual.toString(),
     frequency,
     rounding,
@@ -102,8 +323,16 @@ export function parseRule(r: Input, allocated: boolean) {
     sandwich: flag(r.sandwich),
   };
 }
-export type Rule = ReturnType<typeof parseRule>;
+export type Rule = ReturnType<typeof parseRule> & {
+  typeSnapshot?: {
+    name: string;
+    code: string;
+    paid: boolean;
+    allocated: boolean;
+  };
+};
 export function credits(rule: Rule, start: Date, joined: Date, today: Date) {
+  if (rule.accrual || rule.frequency === 'Manual') return [];
   const end = monthAt(start, 12),
     from = joined > start ? joined : start;
   const cap = new D(rule.annual),
@@ -149,7 +378,7 @@ export function duration(
   end: Date,
   part: string,
   today: Date,
-  off: number[],
+  off: number[] | ((date: Date) => boolean),
   holidays: Set<string>,
 ) {
   check(
@@ -163,14 +392,31 @@ export function duration(
     'Day selection is not eligible.',
   );
   const lead = (+start - +today) / day;
-  check(
-    lead >= rule.advance - rule.back,
-    'Check advance notice or backdating limits.',
-  );
+  if (rule.application) {
+    const config = rule.application;
+    check(
+      lead < 0
+        ? config.retrospectiveAllowed && -lead <= rule.back
+        : (lead === 0 || config.advanceAllowed) &&
+            lead >= rule.advance &&
+            (config.maxAdvanceDays === null || lead <= config.maxAdvanceDays),
+      'Check advance notice or backdating limits.',
+    );
+  } else {
+    check(
+      lead >= rule.advance - rule.back,
+      'Check advance notice or backdating limits.',
+    );
+  }
   const dates: Date[] = [];
   for (let t = +start; t <= +end; t += day) {
     const d = new Date(t);
-    if (!off.includes(d.getUTCDay() || 7) && !holidays.has(iso(d)))
+    if (
+      !(typeof off === 'function'
+        ? off(d)
+        : off.includes(d.getUTCDay() || 7)) &&
+      !holidays.has(iso(d))
+    )
       dates.push(d);
   }
   check(dates.length, 'Select at least one working day.');
@@ -187,20 +433,36 @@ export function duration(
 export function totals(
   entries: { kind: string; amount: Prisma.Decimal }[],
   allocated: boolean,
+  allowAccrualDeficit = false,
 ) {
   const sum = (...kinds: string[]) =>
     entries.reduce(
       (n, e) => (kinds.includes(e.kind) ? n.plus(e.amount) : n),
       new D(0),
     );
-  const entitlement = sum('Credit'),
-    adjustments = sum('Adjustment'),
-    used = sum('Use', 'Restore'),
-    reserved = sum('Reserve', 'Release');
+  const entitlement = sum('Credit', 'Accrual'),
+    adjustments = sum(
+      'Adjustment',
+      'ConversionCredit',
+      'CarryForward',
+      'Expiry',
+    ).minus(sum('ConversionDebit')),
+    used = sum('Use', 'Restore', 'Encashment'),
+    reserved = sum(
+      'Reserve',
+      'Release',
+      'ConversionReserve',
+      'ConversionRelease',
+      'EncashReserve',
+      'EncashRelease',
+    );
   const available = allocated
     ? entitlement.plus(adjustments).minus(used).minus(reserved)
     : null;
-  check(!available?.lt(0), 'Insufficient available leave.');
+  check(
+    allowAccrualDeficit || !available?.lt(0),
+    'Insufficient available leave.',
+  );
   return { entitlement, adjustments, used, reserved, available };
 }
 export function transition(
@@ -241,4 +503,27 @@ export function transition(
     entries,
     release: pending !== approve,
   };
+}
+
+export function earnedEntitlement(rule: Rule, units: Prisma.Decimal) {
+  const accrual = rule.accrual;
+  check(accrual, 'Earned entitlement configuration required.');
+  const thresholds = units.div(accrual.threshold);
+  const amount = (accrual.proportional ? thresholds : thresholds.floor()).mul(
+    accrual.quantity,
+  );
+  return D.min(new D(rule.annual), amount).toDecimalPlaces(4, D.ROUND_DOWN);
+}
+
+export function serviceMonths(from: Date, through: Date) {
+  if (through < from) return 0;
+  let months =
+    (through.getUTCFullYear() - from.getUTCFullYear()) * 12 +
+    through.getUTCMonth() -
+    from.getUTCMonth();
+  const lastDay = new Date(
+    Date.UTC(through.getUTCFullYear(), through.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  if (through.getUTCDate() < Math.min(from.getUTCDate(), lastDay)) months--;
+  return Math.max(0, months);
 }

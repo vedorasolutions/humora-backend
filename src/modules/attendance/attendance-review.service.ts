@@ -305,7 +305,7 @@ export class AttendanceReviewService {
       false,
       async (tx, scope) => {
         const rows = await tx.attendanceReviewWorkflow.findMany({
-          where: { tenantId: actor.tenantId },
+          where: { tenantId: actor.tenantId, policyId: null },
           orderBy: { version: 'desc' },
         });
         const editable =
@@ -352,6 +352,10 @@ export class AttendanceReviewService {
         });
         const effectiveFrom = day(body.effectiveFrom);
         const previous = await tx.attendanceReviewWorkflow.findFirst({
+          where: { tenantId: actor.tenantId, policyId: null },
+          orderBy: { version: 'desc' },
+        });
+        const latest = await tx.attendanceReviewWorkflow.findFirst({
           where: { tenantId: actor.tenantId },
           orderBy: { version: 'desc' },
         });
@@ -363,7 +367,7 @@ export class AttendanceReviewService {
           data: {
             tenantId: actor.tenantId,
             name: label(body.name, 120),
-            version: (previous?.version ?? 0) + 1,
+            version: (latest?.version ?? 0) + 1,
             effectiveFrom,
             stages: json(stages),
             createdBy: actor.userId,
@@ -396,9 +400,28 @@ export class AttendanceReviewService {
     tx: Tx,
     scope: Scope,
     period: ReturnType<typeof monthRange>,
+    employeeId: string,
   ) {
+    const assignment = await tx.attendanceAssignment.findFirst({
+      where: {
+        tenantId: scope.tenantId,
+        employeeId,
+        effectiveFrom: { lte: period.end },
+      },
+      orderBy: { effectiveFrom: 'desc' },
+    });
+    if (assignment) {
+      const embedded = await tx.attendanceReviewWorkflow.findFirst({
+        where: { tenantId: scope.tenantId, policyId: assignment.policyId },
+      });
+      if (embedded) return embedded;
+    }
     return tx.attendanceReviewWorkflow.findFirst({
-      where: { tenantId: scope.tenantId, effectiveFrom: { lte: period.end } },
+      where: {
+        tenantId: scope.tenantId,
+        policyId: null,
+        effectiveFrom: { lte: period.end },
+      },
       orderBy: { effectiveFrom: 'desc' },
     });
   }
@@ -569,7 +592,7 @@ export class AttendanceReviewService {
           workflow =
             review?.status === 'SUBMITTED'
               ? review.workflow
-              : await this.workflow(tx, scope, period);
+              : await this.workflow(tx, scope, period, employee.id);
         if (!workflow)
           live.blockers.push({
             code: 'NO_WORKFLOW',
@@ -832,7 +855,7 @@ export class AttendanceReviewService {
             !['SUBMITTED', 'APPROVED', 'LOCKED'].includes(previous.status),
           'An active review already exists',
         );
-        const workflow = await this.workflow(tx, scope, period);
+        const workflow = await this.workflow(tx, scope, period, employee.id);
         check(workflow, 'Configure effective attendance approval hierarchy');
         const live = await this.build(tx, scope, employee, period);
         check(

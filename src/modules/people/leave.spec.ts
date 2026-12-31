@@ -1,6 +1,8 @@
 import {
   D,
   credits,
+  earnedEntitlement,
+  serviceMonths,
   cycleStart,
   iso,
   parseRule,
@@ -134,5 +136,73 @@ it('keeps approval neutral and restores only after cancellation approval', () =>
   expect(totals(ledger, true).available?.toString()).toBe('1');
   expect(() =>
     totals([...ledger, { kind: 'Adjustment', amount: new D(-2) }], true),
+  ).toThrow();
+});
+
+it('earns whole thresholds or proportional leave from verified eligible units', () => {
+  const earned = parseRule(
+    {
+      ...rule,
+      frequency: 'Working hours',
+      earningThreshold: '42',
+      earningQuantity: '1',
+      proportional: false,
+      includeHoliday: false,
+      includeWeeklyOff: false,
+    },
+    true,
+  );
+  expect(credits(earned, start, start, end)).toEqual([]);
+  for (const [hours, amount] of [
+    [41, '0'],
+    [84, '2'],
+    [85, '2'],
+    [169, '4'],
+  ] as const) {
+    expect(earnedEntitlement(earned, new D(hours)).toString()).toBe(amount);
+  }
+  expect(
+    earnedEntitlement(
+      { ...earned, accrual: { ...earned.accrual!, proportional: true } },
+      new D(63),
+    ).toString(),
+  ).toBe('1.5');
+  expect(earnedEntitlement(earned, new D(10000)).toString()).toBe('10');
+  expect(serviceMonths(new Date('2026-01-31'), new Date('2026-02-28'))).toBe(1);
+});
+
+it('requires ascending approval duration bands with an unrestricted final band', () => {
+  const stages = [{ primary: 'Reporting manager', fallback: '' }];
+  const parsed = parseRule(
+    {
+      ...rule,
+      applicationBands: [
+        { maximum: '2', stages },
+        { maximum: '5', stages },
+        { maximum: null, stages },
+      ],
+    },
+    true,
+  );
+  expect(parsed.applicationBands?.map((band) => band.maximum)).toEqual([
+    '2',
+    '5',
+    null,
+  ]);
+  expect(() =>
+    parseRule(
+      {
+        ...rule,
+        applicationBands: [
+          { maximum: '5', stages },
+          { maximum: '2', stages },
+          { maximum: null, stages },
+        ],
+      },
+      true,
+    ),
+  ).toThrow();
+  expect(() =>
+    parseRule({ ...rule, applicationBands: [{ maximum: '5', stages }] }, true),
   ).toThrow();
 });

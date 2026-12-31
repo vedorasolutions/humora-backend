@@ -271,16 +271,38 @@ export async function startFlow(
   a: LeaveApplication,
   cancellation: boolean,
 ) {
-  const config = await tx.leaveWorkflow.findFirst({
-    where: {
-      tenantId: s.tenantId,
-      active: true,
-      isDefault: true,
-      kind: cancellation ? 'Cancellation' : 'Application',
-    },
-  });
+  const snapshot = a.snapshot as {
+    applicationApproval?: Stage[];
+    cancellationApproval?: Stage[];
+    applicationBands?: { maximum: string | null; stages: Stage[] }[];
+    cancellationBands?: { maximum: string | null; stages: Stage[] }[];
+  };
+  const bands = cancellation
+    ? snapshot.cancellationBands
+    : snapshot.applicationBands;
+  const embedded =
+    bands?.find((band) => band.maximum === null || a.days.lte(band.maximum))
+      ?.stages ??
+    (cancellation
+      ? snapshot.cancellationApproval
+      : snapshot.applicationApproval);
+  const config = embedded
+    ? null
+    : await tx.leaveWorkflow.findFirst({
+        where: {
+          tenantId: s.tenantId,
+          active: true,
+          isDefault: true,
+          kind: cancellation ? 'Cancellation' : 'Application',
+        },
+      });
   const flow = fresh(cancellation);
-  if (config) {
+  if (embedded) {
+    flow.name = cancellation
+      ? 'Leave policy cancellation approval'
+      : 'Leave policy application approval';
+    flow.stages = embedded;
+  } else if (config) {
     flow.name = config.name;
     flow.stages = config.stages as Stage[];
   }

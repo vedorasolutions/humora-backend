@@ -54,11 +54,55 @@ const monthlySpecs = {
 export const specs = { ...dailySpecs, ...monthlySpecs };
 export type FormulaCode = keyof typeof specs;
 export type Formulas = Record<FormulaCode, Formula>;
+export type WeeklyOffPattern = {
+  type:
+    'BRANCH' | 'NONE' | 'FIXED' | 'ALTERNATE' | 'WEEK_SPECIFIC' | 'ROTATIONAL';
+  days: number[];
+  weekNumbers?: number[];
+  anchor?: string;
+  cycleLength?: number;
+  cycleDays?: number[];
+};
+export type ExceptionRule = {
+  type: 'LATE' | 'EARLY';
+  markAfterMinutes: number;
+  period: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'QUARTERLY';
+  thresholds: {
+    minMarks: number;
+    maxMarks?: number;
+    action: 'WARNING' | 'HALF_DAY' | 'REVIEW';
+  }[];
+};
 export type PolicyConfig = {
   fullDayMinutes: number;
   halfDayMinutes: number;
   scheduledBreakMinutes: number;
-  breakMode: 'FIXED' | 'PUNCHED';
+  breakMode: 'FIXED' | 'PUNCHED' | 'NONE';
+  calculationBasis?: 'TOTAL_WORKING_HOURS' | 'FIRST_IN_LAST_OUT';
+  minimumMinutes?: number;
+  weeklyOffPattern?: WeeklyOffPattern;
+  exceptions?: ExceptionRule[];
+  overtimeLimits?: {
+    minMinutes: number;
+    maxMinutes?: number;
+    allowHolidayAttendance: boolean;
+    allowWeeklyOffAttendance: boolean;
+    holidayOvertime: boolean;
+    weeklyOffOvertime: boolean;
+  };
+  shiftStartTime?: string;
+  shiftEndTime?: string;
+  flexibleStartWindow?: { beforeMinutes: number; afterMinutes: number };
+  enabled?: boolean;
+  effectiveTo?: string;
+  description?: string;
+  scope?: {
+    branchIds: string[];
+    categoryIds: string[];
+    departmentIds: string[];
+    designationIds: string[];
+    gradeIds: string[];
+  };
   lateGraceMinutes: number;
   earlyGraceMinutes: number;
   overtimeThresholdMinutes: number;
@@ -103,6 +147,11 @@ export type DayStatus =
 export type DailyResult = {
   status: DayStatus;
   pendingReason: string | null;
+  exceptionMarks?: {
+    type: ExceptionRule['type'];
+    count: number;
+    action?: string;
+  }[];
   shiftDuration: string;
   standardMinutes: string;
   grossWorkedMinutes: string | null;
@@ -152,8 +201,26 @@ export function validatePolicy(value: unknown): PolicyConfig {
     'paidWeeklyOff',
   ];
   check(
-    Object.keys(value).length ===
-      Object.keys(numeric).length + booleans.length + 1,
+    Object.keys(value).every(
+      (key) =>
+        Object.hasOwn(numeric, key) ||
+        booleans.includes(key) ||
+        [
+          'breakMode',
+          'calculationBasis',
+          'minimumMinutes',
+          'shiftStartTime',
+          'shiftEndTime',
+          'flexibleStartWindow',
+          'enabled',
+          'effectiveTo',
+          'description',
+          'scope',
+          'weeklyOffPattern',
+          'overtimeLimits',
+          'exceptions',
+        ].includes(key),
+    ),
     'Unexpected or missing policy fields',
   );
   for (const [key, [min, max]] of Object.entries(numeric)) {
@@ -166,15 +233,236 @@ export function validatePolicy(value: unknown): PolicyConfig {
   for (const key of booleans)
     check(typeof value[key] === 'boolean', 'Invalid policy flag: ' + key);
   check(
-    value.breakMode === 'FIXED' || value.breakMode === 'PUNCHED',
+    ['FIXED', 'PUNCHED', 'NONE'].includes(String(value.breakMode)),
     'Invalid break handling',
   );
   const config = value as PolicyConfig;
+  if (config.flexibleStartWindow !== undefined) {
+    check(
+      isRecord(config.flexibleStartWindow) &&
+        Number.isInteger(config.flexibleStartWindow.beforeMinutes) &&
+        config.flexibleStartWindow.beforeMinutes >= 0 &&
+        config.flexibleStartWindow.beforeMinutes <= 720 &&
+        Number.isInteger(config.flexibleStartWindow.afterMinutes) &&
+        config.flexibleStartWindow.afterMinutes >= 0 &&
+        config.flexibleStartWindow.afterMinutes <= 720,
+      'Invalid flexible shift start window',
+    );
+  }
   check(
     config.fullDayMinutes >= config.halfDayMinutes,
     'Full-day threshold must be at least half-day threshold',
   );
+  if (config.calculationBasis !== undefined) {
+    check(
+      ['TOTAL_WORKING_HOURS', 'FIRST_IN_LAST_OUT'].includes(
+        config.calculationBasis,
+      ),
+      'Invalid calculation basis',
+    );
+  }
+  if (config.minimumMinutes !== undefined) {
+    check(
+      Number.isInteger(config.minimumMinutes) &&
+        config.minimumMinutes > 0 &&
+        config.minimumMinutes <= config.halfDayMinutes &&
+        config.halfDayMinutes < config.fullDayMinutes,
+      'Require 0 < minimum <= half day < full day',
+    );
+  }
+  if (
+    config.shiftStartTime !== undefined ||
+    config.shiftEndTime !== undefined
+  ) {
+    check(
+      typeof config.shiftStartTime === 'string' &&
+        typeof config.shiftEndTime === 'string',
+      'Both policy shift clocks are required',
+    );
+    const duration =
+      (clockMinutes(config.shiftEndTime) -
+        clockMinutes(config.shiftStartTime) +
+        1440) %
+      1440;
+    check(
+      duration > config.scheduledBreakMinutes &&
+        config.fullDayMinutes <= duration - config.scheduledBreakMinutes,
+      'Invalid policy shift override',
+    );
+  }
+  if (config.enabled !== undefined)
+    check(typeof config.enabled === 'boolean', 'Invalid enabled status');
+  if (config.effectiveTo !== undefined) day(config.effectiveTo);
+  if (config.description !== undefined)
+    check(
+      typeof config.description === 'string' &&
+        config.description.length <= 1000,
+      'Invalid description',
+    );
+  if (config.scope !== undefined) {
+    check(
+      isRecord(config.scope) && Object.keys(config.scope).length === 5,
+      'Invalid policy scope',
+    );
+    for (const key of [
+      'branchIds',
+      'categoryIds',
+      'departmentIds',
+      'designationIds',
+      'gradeIds',
+    ] as const) {
+      const ids = config.scope[key];
+      check(
+        Array.isArray(ids) &&
+          ids.length <= 500 &&
+          new Set(ids).size === ids.length &&
+          ids.every((id) => typeof id === 'string'),
+        'Invalid scope selection',
+      );
+    }
+    check(
+      config.scope.branchIds.length && config.scope.categoryIds.length,
+      'Select branches and employee categories',
+    );
+  }
+  if (config.weeklyOffPattern !== undefined) {
+    const pattern = config.weeklyOffPattern;
+    check(
+      isRecord(pattern) &&
+        [
+          'BRANCH',
+          'NONE',
+          'FIXED',
+          'ALTERNATE',
+          'WEEK_SPECIFIC',
+          'ROTATIONAL',
+        ].includes(pattern.type),
+      'Invalid weekly off pattern',
+    );
+    const validDays = (values: unknown, min: number, max: number) =>
+      Array.isArray(values) &&
+      values.length > 0 &&
+      new Set(values).size === values.length &&
+      values.every((v) => Number.isInteger(v) && v >= min && v <= max);
+    if (['FIXED', 'ALTERNATE', 'WEEK_SPECIFIC'].includes(pattern.type))
+      check(validDays(pattern.days, 1, 7), 'Select ISO weekdays');
+    if (pattern.type === 'WEEK_SPECIFIC')
+      check(validDays(pattern.weekNumbers, 1, 5), 'Select weeks of month');
+    if (pattern.type === 'ALTERNATE' || pattern.type === 'ROTATIONAL')
+      day(pattern.anchor);
+    if (pattern.type === 'ROTATIONAL')
+      check(
+        Number.isInteger(pattern.cycleLength) &&
+          pattern.cycleLength! >= 1 &&
+          pattern.cycleLength! <= 366 &&
+          validDays(pattern.cycleDays, 1, pattern.cycleLength!),
+        'Select valid rotation cycle and off days',
+      );
+  }
+  if (config.overtimeLimits !== undefined) {
+    const limits = config.overtimeLimits;
+    check(
+      isRecord(limits) &&
+        Number.isInteger(limits.minMinutes) &&
+        limits.minMinutes >= 1 &&
+        limits.minMinutes <= 1440,
+      'Set a positive overtime minimum',
+    );
+    check(
+      limits.maxMinutes === undefined ||
+        (Number.isInteger(limits.maxMinutes) &&
+          limits.maxMinutes >= limits.minMinutes &&
+          limits.maxMinutes <= 1440),
+      'Overtime maximum must cover minimum',
+    );
+    for (const key of [
+      'allowHolidayAttendance',
+      'allowWeeklyOffAttendance',
+      'holidayOvertime',
+      'weeklyOffOvertime',
+    ] as const)
+      check(typeof limits[key] === 'boolean', 'Invalid overtime day-type flag');
+    check(
+      !limits.holidayOvertime || limits.allowHolidayAttendance,
+      'Holiday overtime requires attendance permission',
+    );
+    check(
+      !limits.weeklyOffOvertime || limits.allowWeeklyOffAttendance,
+      'Weekly off overtime requires attendance permission',
+    );
+  }
+  if (config.exceptions !== undefined) {
+    check(
+      Array.isArray(config.exceptions) &&
+        config.exceptions.length <= 2 &&
+        new Set(config.exceptions.map((r) => r.type)).size ===
+          config.exceptions.length,
+      'Configure independent late and early rules',
+    );
+    for (const rule of config.exceptions) {
+      check(
+        isRecord(rule) &&
+          ['LATE', 'EARLY'].includes(rule.type) &&
+          ['DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY'].includes(rule.period) &&
+          Number.isInteger(rule.markAfterMinutes) &&
+          rule.markAfterMinutes >= 1 &&
+          rule.markAfterMinutes <= 1440,
+        'Invalid exception rule',
+      );
+      check(
+        Array.isArray(rule.thresholds) &&
+          rule.thresholds.length > 0 &&
+          rule.thresholds.length <= 30,
+        'Choose threshold actions',
+      );
+      const rows = [...rule.thresholds].sort((a, b) => a.minMarks - b.minMarks);
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        check(
+          Number.isInteger(row.minMarks) &&
+            row.minMarks >= 1 &&
+            (row.maxMarks === undefined ||
+              (Number.isInteger(row.maxMarks) &&
+                row.maxMarks >= row.minMarks)) &&
+            ['WARNING', 'HALF_DAY', 'REVIEW'].includes(row.action),
+          'Invalid exception threshold',
+        );
+        if (i > 0)
+          check(
+            rows[i - 1].maxMarks !== undefined &&
+              rows[i - 1].maxMarks! < row.minMarks,
+            'Exception thresholds overlap',
+          );
+      }
+    }
+  }
   return config;
+}
+export function weeklyOffFor(
+  pattern: WeeklyOffPattern | undefined,
+  workDate: Date,
+  branchDays: number[],
+) {
+  const weekday = workDate.getUTCDay() || 7;
+  if (!pattern || pattern.type === 'BRANCH')
+    return branchDays.includes(weekday);
+  if (pattern.type === 'NONE') return false;
+  if (pattern.type === 'FIXED') return pattern.days.includes(weekday);
+  if (pattern.type === 'WEEK_SPECIFIC')
+    return (
+      pattern.days.includes(weekday) &&
+      pattern.weekNumbers!.includes(Math.ceil(workDate.getUTCDate() / 7))
+    );
+  const elapsed = Math.floor((+workDate - +day(pattern.anchor)) / dayMs);
+  if (pattern.type === 'ALTERNATE')
+    return (
+      pattern.days.includes(weekday) &&
+      ((Math.floor(elapsed / 7) % 2) + 2) % 2 === 0
+    );
+  const length = pattern.cycleLength!;
+  return pattern.cycleDays!.includes(
+    (((elapsed % length) + length) % length) + 1,
+  );
 }
 export function policyInputs(config: PolicyConfig): Record<string, string> {
   return {
@@ -270,6 +558,30 @@ export function shiftWindow(workDate: Date, shift: ShiftSnapshot) {
     'Invalid elapsed shift duration',
   );
   return { start, end };
+}
+export function attendanceWindow(
+  workDate: Date,
+  shift: ShiftSnapshot,
+  config: PolicyConfig,
+  punches: Punch[] = [],
+) {
+  const scheduled = shiftWindow(workDate, shift);
+  const flex = config.flexibleStartWindow;
+  if (!flex) return scheduled;
+  const firstIn = punches
+    .filter((punch) => punch.direction === 'IN')
+    .map((punch) => Date.parse(punch.occurredAt))
+    .sort((a, b) => a - b)[0];
+  if (firstIn === undefined) return scheduled;
+  check(
+    firstIn >= scheduled.start - flex.beforeMinutes * 60000 &&
+      firstIn <= scheduled.start + flex.afterMinutes * 60000,
+    'First IN punch is outside the flexible shift start window',
+  );
+  return {
+    start: firstIn,
+    end: firstIn + (scheduled.end - scheduled.start),
+  };
 }
 export function parsePunch(value: unknown): Punch {
   check(
@@ -381,7 +693,7 @@ export function calculateDay(
   const trace: TraceCall[] = [];
   const call = (code: FormulaCode, values: Record<string, Input>) =>
     invoke(formulas, trace, code, values);
-  const window = shiftWindow(workDate, shift);
+  const window = attendanceWindow(workDate, shift, config, punches);
   const duration = call('ATT-001', {
     SHIFT_START: '0',
     SHIFT_END: minute(window.end - window.start),
@@ -444,8 +756,15 @@ export function calculateDay(
     result.pendingReason = 'Missing punches on scheduled work date';
     return { result, trace, window };
   }
+  const span =
+    config.calculationBasis === 'FIRST_IN_LAST_OUT' && intervals.length > 0;
+  const workingIntervals = span
+    ? [{ start: intervals[0].start, end: intervals[intervals.length - 1].end }]
+    : intervals;
   const gross = call('ATT-003', {
-    VALID_IN_OUT_INTERVALS: intervals.map((i) => minute(i.end - i.start)),
+    VALID_IN_OUT_INTERVALS: workingIntervals.map((i) =>
+      minute(i.end - i.start),
+    ),
   });
   // Fixed break is reduced by already punched gaps inside the scheduled shift.
   const gaps = intervals
@@ -461,30 +780,44 @@ export function calculateDay(
       0,
     );
   const fixedBreak =
-    config.breakMode === 'FIXED' && intervals.length
-      ? Decimal.min(
-          decimal(gross),
+    span && config.breakMode === 'PUNCHED'
+      ? decimal(gross).minus(
           intervals.reduce(
-            (total, i) =>
-              total.plus(
-                minute(
-                  Math.max(
-                    0,
-                    Math.min(i.end, window.end) -
-                      Math.max(i.start, window.start),
-                  ),
-                ),
-              ),
+            (sum, i) => sum.plus(minute(i.end - i.start)),
             decimal(0),
           ),
-          Decimal.max(
-            0,
-            decimal(config.scheduledBreakMinutes)
-              .times(totalLeave.eq('0.5') ? '0.5' : '1')
-              .minus(minute(gaps)),
-          ),
         )
-      : decimal(0);
+      : span && config.breakMode === 'FIXED'
+        ? Decimal.min(
+            decimal(gross),
+            decimal(config.scheduledBreakMinutes).times(
+              totalLeave.eq('0.5') ? '0.5' : '1',
+            ),
+          )
+        : config.breakMode === 'FIXED' && intervals.length
+          ? Decimal.min(
+              decimal(gross),
+              intervals.reduce(
+                (total, i) =>
+                  total.plus(
+                    minute(
+                      Math.max(
+                        0,
+                        Math.min(i.end, window.end) -
+                          Math.max(i.start, window.start),
+                      ),
+                    ),
+                  ),
+                decimal(0),
+              ),
+              Decimal.max(
+                0,
+                decimal(config.scheduledBreakMinutes)
+                  .times(totalLeave.eq('0.5') ? '0.5' : '1')
+                  .minus(minute(gaps)),
+              ),
+            )
+          : decimal(0);
   const net = call('ATT-004', {
     GROSS_WORKED_MINUTES: gross,
     UNPAID_BREAK_WITHIN_INTERVALS: fixedBreak.toFixed(6),
@@ -497,6 +830,18 @@ export function calculateDay(
   result.earlyMinutes = '0.00';
   result.shortfallMinutes = '0.00';
   result.eligibleOvertimeMinutes = '0.00';
+  const overtime = () => {
+    const computed = decimal(
+      call('ATT-009', {
+        NET_WORKED_MINUTES: net,
+        OT_THRESHOLD: String(config.overtimeThresholdMinutes),
+      }),
+    );
+    const limits = config.overtimeLimits;
+    if (!limits) return computed.toFixed(2);
+    if (computed.lt(limits.minMinutes)) return '0.00';
+    return Decimal.min(computed, limits.maxMinutes ?? computed).toFixed(2);
+  };
   if (totalLeave.eq(1)) {
     result.status = 'LEAVE';
     return { result, trace, window };
@@ -507,11 +852,25 @@ export function calculateDay(
       ? config.paidHoliday
       : config.paidWeeklyOff;
     result.offDayWorked = decimal(net).gt(0);
-    if (config.overtimeOnOffDays && result.offDayWorked)
-      result.eligibleOvertimeMinutes = call('ATT-009', {
-        NET_WORKED_MINUTES: net,
-        OT_THRESHOLD: String(config.overtimeThresholdMinutes),
-      });
+    const limits = config.overtimeLimits;
+    const allowed =
+      !limits ||
+      (calendar.holiday
+        ? limits.allowHolidayAttendance
+        : limits.allowWeeklyOffAttendance);
+    if (!allowed && result.offDayWorked) {
+      result.status = 'PENDING';
+      result.pendingReason =
+        'Attendance on this non-working day requires review';
+      return { result, trace, window };
+    }
+    const eligible = limits
+      ? calendar.holiday
+        ? limits.holidayOvertime
+        : limits.weeklyOffOvertime
+      : config.overtimeOnOffDays;
+    if (eligible && result.offDayWorked)
+      result.eligibleOvertimeMinutes = overtime();
     return { result, trace, window };
   }
   const halfLeave = totalLeave.eq('0.5');
@@ -522,7 +881,9 @@ export function calculateDay(
     halfLeave && calendar.leaveParts.includes('PM') ? midpoint : window.end;
   const obligation = halfLeave ? decimal(standard).div(2) : decimal(standard);
   // Only work in the remaining half counts toward that half's presence.
-  const overlaps = intervals.map((i) =>
+  const presenceIntervals =
+    span && config.breakMode === 'PUNCHED' ? intervals : workingIntervals;
+  const overlaps = presenceIntervals.map((i) =>
     minute(
       Math.max(
         0,
@@ -532,13 +893,13 @@ export function calculateDay(
   );
   const within = overlaps.reduce((total, v) => total.plus(v), decimal(0));
   const remainingIntervals = halfLeave
-    ? intervals
+    ? presenceIntervals
         .map((i) => ({
           start: Math.max(i.start, obligationStart),
           end: Math.min(i.end, obligationEnd),
         }))
         .filter((i) => i.end > i.start)
-    : intervals;
+    : workingIntervals;
   const remainingGaps = remainingIntervals
     .slice(1)
     .reduce(
@@ -579,11 +940,7 @@ export function calculateDay(
     STANDARD_MINUTES: obligation.toFixed(6),
     NET_WORKED_MINUTES: presenceMinutes.toFixed(6),
   });
-  if (config.overtimeOnWorkDays)
-    result.eligibleOvertimeMinutes = call('ATT-009', {
-      NET_WORKED_MINUTES: net,
-      OT_THRESHOLD: String(config.overtimeThresholdMinutes),
-    });
+  if (config.overtimeOnWorkDays) result.eligibleOvertimeMinutes = overtime();
   if (explicitAbsent) {
     result.status = 'ABSENT';
     result.absentFraction = decimal(1).minus(totalLeave).toFixed(2);
@@ -592,6 +949,12 @@ export function calculateDay(
     result.status = presenceMinutes.gte(obligation) ? 'HALF_DAY' : 'ABSENT';
     result.presentFraction = result.status === 'HALF_DAY' ? '0.50' : '0.00';
     result.absentFraction = result.status === 'ABSENT' ? '0.50' : '0.00';
+  } else if (
+    config.minimumMinutes !== undefined &&
+    presenceMinutes.gt(0) &&
+    presenceMinutes.lt(config.minimumMinutes)
+  ) {
+    result.pendingReason = 'Working time below policy minimum';
   } else if (presenceMinutes.gte(config.fullDayMinutes)) {
     result.status = 'PRESENT';
     result.presentFraction = '1.00';
@@ -715,4 +1078,61 @@ export function summarizeMonth(
     trace,
     dailyRevisionIds: records.map((d) => d.revisionId),
   };
+}
+
+export function exceptionPeriodStart(rule: ExceptionRule, date: Date) {
+  if (rule.period === 'DAILY') return date;
+  if (rule.period === 'WEEKLY')
+    return new Date(+date - ((date.getUTCDay() || 7) - 1) * dayMs);
+  return new Date(
+    Date.UTC(
+      date.getUTCFullYear(),
+      rule.period === 'MONTHLY'
+        ? date.getUTCMonth()
+        : Math.floor(date.getUTCMonth() / 3) * 3,
+      1,
+    ),
+  );
+}
+export function exceptionMarked(rule: ExceptionRule, result: DailyResult) {
+  const minutes =
+    rule.type === 'LATE' ? result.lateMinutes : result.earlyMinutes;
+  return (
+    typeof minutes === 'string' && decimal(minutes).gte(rule.markAfterMinutes)
+  );
+}
+export function applyException(
+  rule: ExceptionRule,
+  result: DailyResult,
+  priorMarks: number,
+  regularized: boolean,
+) {
+  if (!exceptionMarked(rule, result)) return;
+  const count = priorMarks + 1;
+  const threshold = rule.thresholds.find(
+    (row) =>
+      count >= row.minMarks &&
+      (row.maxMarks === undefined || count <= row.maxMarks),
+  );
+  (result.exceptionMarks ??= []).push({
+    type: rule.type,
+    count,
+    ...(threshold ? { action: threshold.action } : {}),
+  });
+  if (
+    threshold?.action === 'REVIEW' &&
+    !regularized &&
+    result.status !== 'PENDING'
+  ) {
+    result.status = 'PENDING';
+    result.pendingReason =
+      rule.type === 'LATE'
+        ? 'Late arrival threshold requires review'
+        : 'Early departure threshold requires review';
+  }
+  if (threshold?.action === 'HALF_DAY' && result.status === 'PRESENT') {
+    result.status = 'HALF_DAY';
+    result.presentFraction = '0.50';
+    result.absentFraction = '0.50';
+  }
 }
